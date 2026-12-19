@@ -1377,3 +1377,152 @@ fn maximum_poll_slot_count_with_independent_uploads_uses_original_payload() {
     assert_eq!(count, 42);
     assert!(poll.prepare_multipart().is_none());
 }
+
+#[tokio::test]
+async fn rich_and_inline_occurrences_bind_exact_filenames_and_bytes() {
+    use crate::{
+        payloads::{
+            AnswerGuestQuery, AnswerInlineQuery, AnswerWebAppQuery, EditMessageText,
+            SavePreparedInlineMessage, SendRichMessage, SendRichMessageSetters,
+        },
+        requests::MultipartPayload,
+        types::{
+            InlineQueryId, InlineQueryResult, InlineQueryResultArticle, InputMediaPhoto,
+            InputMessageContent, InputRichBlock, InputRichBlockBlockQuotation, InputRichBlockPhoto,
+            InputRichMessage, InputRichMessageContent, MessageId, UserId,
+        },
+    };
+
+    async fn assert_form<T: MultipartPayload + serde::Serialize>(
+        mut payload: T,
+        json_field: &str,
+        roots: &[&str],
+        owned: bool,
+    ) {
+        let form = if owned {
+            super::to_form(&mut payload).unwrap().await.unwrap()
+        } else {
+            super::to_form_ref(&payload).unwrap().await.unwrap()
+        };
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        let parts = raw_parts(&body, &boundary);
+        let wire: Value = serde_json::from_slice(
+            &parts.iter().find(|(name, _, _)| name == json_field).unwrap().2,
+        )
+        .unwrap();
+        let mut names = BTreeSet::new();
+        for root in roots {
+            let rich = wire.pointer(root).expect("rich message slot");
+            for (index, filename, bytes) in [
+                (0, "primary.bin", b"reused".as_slice()),
+                (1, "override.bin", b"reused".as_slice()),
+                (2, "fresh.bin", b"distinct".as_slice()),
+            ] {
+                let ptr = format!("/blocks/{index}/blocks/0/photo/media");
+                let name = rich
+                    .pointer(&ptr)
+                    .unwrap_or_else(|| panic!("missing {ptr} in {rich}"))
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("attach://")
+                    .unwrap();
+                assert!(names.insert(name), "one name per occurrence");
+                let mut matching = parts.iter().filter(|(field, _, _)| field == name);
+                let (_, actual_name, actual_bytes) = matching.next().expect("referenced part");
+                assert!(matching.next().is_none(), "must not append another part with same name");
+                assert_eq!(actual_name, filename);
+                assert_eq!(actual_bytes, bytes);
+            }
+            assert_eq!(rich.pointer("/blocks/3/blocks/0/photo/media").unwrap(), "remote-file-id");
+        }
+        let attachment_count = parts.iter().filter(|(_, filename, _)| !filename.is_empty()).count();
+        assert_eq!(attachment_count, roots.len() * 3);
+    }
+
+    fn rich(primed: bool) -> InputRichMessage {
+        let upload = file(b"reused", "primary.bin");
+        if primed {
+            let _ = serde_json::to_string(&upload).unwrap();
+        }
+        let renamed = upload.clone().file_name("override.bin");
+        InputRichMessage::blocks(
+            [
+                upload,
+                renamed,
+                file(b"distinct", "fresh.bin"),
+                InputFile::file_id("remote-file-id".into()),
+            ]
+            .map(|upload| {
+                InputRichBlock::Blockquote(InputRichBlockBlockQuotation {
+                    blocks: vec![InputRichBlock::Photo(InputRichBlockPhoto {
+                        photo: InputMediaPhoto::new(upload),
+                        caption: None,
+                    })],
+                    credit: None,
+                })
+            }),
+        )
+    }
+
+    fn article(id: &str, rich: InputRichMessage) -> InlineQueryResult {
+        InlineQueryResult::Article(InlineQueryResultArticle::new(
+            id,
+            "Rich",
+            InputMessageContent::Rich(InputRichMessageContent::new(rich)),
+        ))
+    }
+
+    for owned in [false, true] {
+        for primed in [false, true] {
+            let rich = rich(primed);
+            assert_form(
+                SendRichMessage::new(rich.clone()).chat_id(ChatId(1)),
+                "rich_message",
+                &[""],
+                owned,
+            )
+            .await;
+            assert_form(
+                EditMessageText::rich(ChatId(1), MessageId(1), rich.clone()),
+                "rich_message",
+                &[""],
+                owned,
+            )
+            .await;
+            assert_form(
+                AnswerGuestQuery::new("guest", article("guest", rich.clone())),
+                "result",
+                &["/input_message_content/rich_message"],
+                owned,
+            )
+            .await;
+            assert_form(
+                AnswerWebAppQuery::new("web", article("web", rich.clone())),
+                "result",
+                &["/input_message_content/rich_message"],
+                owned,
+            )
+            .await;
+            assert_form(
+                SavePreparedInlineMessage::new(UserId(1), article("prepared", rich.clone())),
+                "result",
+                &["/input_message_content/rich_message"],
+                owned,
+            )
+            .await;
+            assert_form(
+                AnswerInlineQuery::new(
+                    InlineQueryId("query".into()),
+                    [article("first", rich.clone()), article("second", rich)],
+                ),
+                "results",
+                &["/0/input_message_content/rich_message", "/1/input_message_content/rich_message"],
+                owned,
+            )
+            .await;
+        }
+    }
+}

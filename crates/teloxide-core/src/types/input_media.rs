@@ -110,65 +110,33 @@ impl InputFileLike for InputMedia {
     }
 }
 
-impl InputFileLike for InputMediaPhoto {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
-    }
+macro_rules! file_fields {
+    ($media:ty: $($field:ident),+) => {
+        impl InputFileLike for $media {
+            fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+                self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
+            }
 
-    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
-    }
+            fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+                self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+            }
+
+            fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+                true $(&& self.$field.visit_file_refs(visit))+
+            }
+
+            fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+                $(self.$field.visit_files_mut(visit);)+
+            }
+        }
+    };
 }
 
-impl InputFileLike for InputMediaVideo {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
-        self.thumbnail.copy_into(only_attachments, into);
-        self.cover.copy_into(only_attachments, into);
-    }
-
-    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
-        self.thumbnail.move_into(only_attachments, into);
-        self.cover.move_into(only_attachments, into);
-    }
-}
-
-impl InputFileLike for InputMediaAnimation {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
-        self.thumbnail.copy_into(only_attachments, into);
-    }
-
-    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
-        self.thumbnail.move_into(only_attachments, into);
-    }
-}
-
-impl InputFileLike for InputMediaAudio {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
-        self.thumbnail.copy_into(only_attachments, into);
-    }
-
-    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
-        self.thumbnail.move_into(only_attachments, into);
-    }
-}
-
-impl InputFileLike for InputMediaDocument {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
-        self.thumbnail.copy_into(only_attachments, into);
-    }
-
-    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
-        self.thumbnail.move_into(only_attachments, into);
-    }
-}
+file_fields!(InputMediaPhoto: media);
+file_fields!(InputMediaVideo: media, thumbnail, cover);
+file_fields!(InputMediaAnimation: media, thumbnail);
+file_fields!(InputMediaAudio: media, thumbnail);
+file_fields!(InputMediaDocument: media, thumbnail);
 
 input_media_wire! {
     /// Represents a photo to be sent.

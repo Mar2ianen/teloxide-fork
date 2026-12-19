@@ -784,3 +784,91 @@ async fn fault_matrix_cancel_during_5xx_sleep_sends_no_second_request() {
     let seen = server.finish().await;
     assert_request_paths(&seen, &[GET_ME_PATH]);
 }
+
+#[tokio::test]
+async fn successful_multipart_decodes_a_message_on_both_send_paths() {
+    const OK: &str = r#"{"ok":true,"result":{"message_id":51,"date":1700000000,"chat":{"type":"private","id":7},"text":"sent"}}"#;
+    let (url, seen) = start(vec![Spec::new(200, OK), Spec::new(200, OK)]);
+    let req = bot(&url).send_photo(InputFile::memory(b"fixture".as_slice())).chat_id(ChatId(7));
+    assert_eq!(req.send_ref().await.unwrap().id.0, 51);
+    assert_eq!(req.send().await.unwrap().chat.id, ChatId(7));
+    assert_request_paths(&seen, &[SEND_PHOTO_PATH, SEND_PHOTO_PATH]);
+}
+
+#[tokio::test]
+async fn multipart_timeout_after_server_read_is_a_network_timeout() {
+    let mut server = start_held(200, USER_OK).await;
+    let api = bot_with_timeout(&server.url, Duration::from_secs(2));
+    let task = tokio::spawn(async move {
+        api.send_photo(InputFile::memory(b"fixture".as_slice())).chat_id(ChatId(7)).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), &mut server.observed).await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    assert!(matches!(result, Err(RequestError::Network(ref err)) if err.is_timeout()));
+    assert_request_paths(&server.finish().await, &[SEND_PHOTO_PATH]);
+}
+
+#[cfg(feature = "throttle")]
+#[tokio::test]
+async fn throttle_retries_rejection_but_not_a_server_failure() {
+    let mixed = r#"{"ok":false,"error_code":503,"description":"Unavailable","parameters":{"retry_after":1}}"#;
+    let rejected = r#"{"ok":false,"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":1}}"#;
+    let (url, seen) = start(vec![Spec::new(429, rejected), Spec::new(200, mixed)]);
+    let api = bot(&url).throttle(Default::default());
+    let result = tokio::time::timeout(
+        Duration::from_secs(6),
+        api.send_message("once").chat_id(ChatId(7)).send(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(classify(&result), Class::ServerFailure(503));
+    assert_request_paths(&seen, &["/bot123:test/SendMessage"; 2]);
+}
+
+#[tokio::test]
+async fn contradictory_error_codes_must_not_authorize_recovery() {
+    use teloxide_core::errors::AsResponseParameters;
+    let mut observed = Vec::new();
+    for codes in [r#""error_code":503,"error_code":429"#, r#""error_code":429,"error_code":503"#] {
+        let body = format!(
+            r#"{{"ok":false,{codes},"description":"Unavailable","parameters":{{"retry_after":1}}}}"#
+        );
+        let (url, seen) = start(vec![Spec::new(200, &body); 3]);
+        let api = bot(&url);
+        let errors = [
+            api.get_me().await.unwrap_err(),
+            api.get_updates().await.unwrap_err(),
+            api.send_photo(InputFile::memory(b"fixture".as_slice()))
+                .chat_id(ChatId(7))
+                .await
+                .unwrap_err(),
+        ];
+        assert_request_paths(&seen, &[GET_ME_PATH, GET_UPDATES_PATH, SEND_PHOTO_PATH]);
+        observed.extend(errors);
+    }
+    assert!(
+        observed.iter().all(|err| !err.is_api_error() && err.retry_after().is_none()),
+        "{observed:?}"
+    );
+}
+
+#[cfg(feature = "throttle")]
+#[tokio::test]
+async fn conflicting_server_failure_must_not_replay_a_send() {
+    let mixed = r#"{"ok":false,"error_code":429,"error_code":503,"description":"Unavailable","parameters":{"retry_after":1}}"#;
+    let (url, seen) = start(vec![Spec::new(200, mixed), Spec::new(400, BAD_REQUEST)]);
+    let api = bot(&url).throttle(Default::default());
+    let result = tokio::time::timeout(
+        Duration::from_secs(6),
+        api.send_message("once").chat_id(ChatId(7)).send(),
+    )
+    .await
+    .unwrap();
+    assert!(result.is_err());
+    // Consume the sentinel response after a single send. An automatic replay
+    // consumes it instead and appears as a second SendMessage in the trace.
+    if seen.lock().unwrap().len() == 1 {
+        let _ = bot(&url).get_me().await;
+    }
+    assert_request_paths(&seen, &["/bot123:test/SendMessage", GET_ME_PATH]);
+}

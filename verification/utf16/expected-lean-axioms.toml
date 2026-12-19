@@ -746,3 +746,11 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_server_failure_code.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.StorageVersionAdmission.admits_iff"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_storage_version_admission.proof.refines"
+axioms = ["Quot.sound", "propext"]

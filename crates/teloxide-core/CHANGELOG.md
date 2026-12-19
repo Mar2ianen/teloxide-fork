@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native HTTP file streams now stop after yielding a response body error,
+  instead of repeating the same timeout indefinitely.
+
 - Reject incomplete inline Venue content with Foursquare or Google Places
   metadata instead of decoding it as Location and silently losing that data.
 

@@ -1587,3 +1587,86 @@ async fn poll_rebinds_description_explanation_and_option_uploads_together() {
     )
     .await;
 }
+
+async fn check_rich_upload_names(edit: bool, borrowed: bool, warm: bool) {
+    use teloxide_core::requests::MultipartRequest;
+    let file = InputFile::memory(&b"multipart fixture"[..]);
+    if warm {
+        // A consumer may already have serialized the source for diagnostics.
+        let _ = serde_json::to_value(&file).unwrap();
+    }
+    let rich = InputRichMessage::blocks(["left.bin", "right.bin"].map(|name| {
+        InputRichBlock::Document(InputRichBlockDocument {
+            document: InputMediaDocument::new(file.clone().file_name(name)),
+            caption: None,
+        })
+    }));
+    let (method, wire) = if edit {
+        (
+            "EditMessageText",
+            capture_inner(
+                |bot| {
+                    MultipartRequest::new(bot, EditMessageText::rich(ChatId(7), MessageId(3), rich))
+                },
+                borrowed,
+            )
+            .await,
+        )
+    } else {
+        (
+            "SendRichMessage",
+            capture_inner(|bot| bot.send_rich_message(rich).chat_id(ChatId(7)), borrowed).await,
+        )
+    };
+    let parts = captured_multipart_parts(&wire, method);
+    let rich: Value =
+        serde_json::from_slice(&parts.iter().find(|p| p.0 == "rich_message").unwrap().2).unwrap();
+    let attachments = parts.iter().filter(|p| !p.1.is_empty()).collect::<Vec<_>>();
+    assert_eq!(attachments.len(), 2);
+    for (index, filename) in ["left.bin", "right.bin"].into_iter().enumerate() {
+        let id = rich["blocks"][index]["document"]["media"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("attach://")
+            .unwrap();
+        let matches = attachments
+            .iter()
+            .filter(|p| p.0 == id)
+            .map(|p| (&*p.1, p.2.as_slice()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matches,
+            [(filename, b"multipart fixture".as_slice())],
+            "{method}, borrowed={borrowed}, warm={warm}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rich_document_cold_clones_keep_distinct_filenames() {
+    for edit in [false, true] {
+        for borrowed in [false, true] {
+            check_rich_upload_names(edit, borrowed, false).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn rich_send_owned_rebinds_serialized_clones() {
+    check_rich_upload_names(false, false, true).await;
+}
+
+#[tokio::test]
+async fn rich_send_borrowed_rebinds_serialized_clones() {
+    check_rich_upload_names(false, true, true).await;
+}
+
+#[tokio::test]
+async fn rich_edit_owned_rebinds_serialized_clones() {
+    check_rich_upload_names(true, false, true).await;
+}
+
+#[tokio::test]
+async fn rich_edit_borrowed_rebinds_serialized_clones() {
+    check_rich_upload_names(true, true, true).await;
+}

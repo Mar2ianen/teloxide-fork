@@ -962,3 +962,21 @@ hash = "sha256:fca02bf4450d2114ae24d4e371f5ef2329bf9ae75a61f2fa3a7023431408cd5d"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/ServerFailure.lean:15"
+
+[[model]]
+rust = "crate::model_storage_version_admission"
+lean = "teloxide_utf16_verification.model_storage_version_admission"
+items = [
+  { rust = "crate::model_storage_version_admission", hash = "sha256:2fa7b520cafd9344ef1959ba750475fdf85d1593cacb8e62c4caa950f1749c0c" },
+  { rust = "crate::version_admission_policy::admit_version", hash = "sha256:5cb9a2d45772ef0412503920e5773a426b0660d94585ed59df785ce5186906b5" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "storage_version_admission_spec.admits"
+spec_block = "crate::storage_version_admission_spec"
+spec_hash = "sha256:dd3e5a5d177df813be5a08b2bb2f665d546e4b3cd754c5004a643810df0b9195"
+hash = "sha256:4eb3d2b8aa6fc3fe8b8ce325d4c1743aa6d39ab36eab205209a66f4c6a9074a6"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/StorageVersionAdmission.lean:9"

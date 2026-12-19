@@ -109,56 +109,42 @@ impl InlineQueryResult {
 
 impl InputFileLike for InlineQueryResult {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::CachedAudio(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedDocument(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedGif(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedPhoto(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedSticker(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedVideo(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::CachedVoice(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Article(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Audio(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Contact(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Document(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Gif(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Location(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Mpeg4Gif(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Photo(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Venue(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Video(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Voice(v) => v.input_message_content.copy_into(only_attachments, into),
-            Self::Game(_) => {}
-        }
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.input_message_content_ref().is_none_or(|value| value.visit_file_refs(visit))
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
         match self {
-            Self::CachedAudio(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedDocument(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedGif(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedPhoto(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedSticker(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedVideo(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::CachedVoice(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Article(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Audio(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Contact(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Document(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Gif(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Location(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Mpeg4Gif(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Photo(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Venue(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Video(v) => v.input_message_content.move_into(only_attachments, into),
-            Self::Voice(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedAudio(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedDocument(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedGif(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedMpeg4Gif(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedPhoto(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedSticker(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedVideo(v) => v.input_message_content.visit_files_mut(visit),
+            Self::CachedVoice(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Article(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Audio(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Contact(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Document(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Gif(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Location(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Mpeg4Gif(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Photo(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Venue(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Video(v) => v.input_message_content.visit_files_mut(visit),
+            Self::Voice(v) => v.input_message_content.visit_files_mut(visit),
             Self::Game(_) => {}
         }
     }
 }
-
 mod raw {
     use super::*;
 

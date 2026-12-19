@@ -443,7 +443,9 @@ done
 for anchor in \
   crates/teloxide-macros/src/bot_commands.rs \
   crates/teloxide-url/src/extract.rs \
-  crates/teloxide-core/src/net/request.rs
+  crates/teloxide-core/src/net/request.rs \
+  crates/teloxide-storage/src/v2.rs \
+  crates/teloxide-storage/src/sqlite_v2.rs
 do
   mkdir -p "$stale_link_root/$(dirname "$anchor")"
   cp -p -- "$repo/$anchor" "$stale_link_root/$anchor"

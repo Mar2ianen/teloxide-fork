@@ -1099,3 +1099,34 @@ lean_rust::lean! {
 pub fn model_server_failure_code(http: u16, envelope: u16) -> u16 {
     server_failure_policy::server_failure_code(http, envelope)
 }
+
+#[path = "version_admission_policy.rs"]
+mod version_admission_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.StorageVersionAdmission"])]
+    pub mod storage_version_admission_spec;
+    r#"
+    def admits (instanceMatches keyMatches provisional ownerMatches commitAcknowledged : Bool) : Bool :=
+      Teloxide.StorageVersionAdmission.admits instanceMatches keyMatches provisional
+        ownerMatches commitAcknowledged
+    "#
+}
+
+/// Scope and transaction authority for an observed version admitted to CAS.
+#[lean_rust::model(refines = storage_version_admission_spec::admits)]
+pub fn model_storage_version_admission(
+    instance_matches: bool,
+    key_matches: bool,
+    provisional: bool,
+    owner_matches: bool,
+    commit_acknowledged: bool,
+) -> bool {
+    version_admission_policy::admit_version(
+        instance_matches,
+        key_matches,
+        provisional,
+        owner_matches,
+        commit_acknowledged,
+    )
+}

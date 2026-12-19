@@ -33,7 +33,8 @@ use crate::{
     sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
         deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
-        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+        Lease, LeaseStorage, Observed, ScopedKey, StorageError, TxVersions, Version,
+        VersionedStorage,
     },
 };
 
@@ -543,6 +544,7 @@ async fn begin_reserved_fencing(
 }
 
 struct SqliteTxState {
+    versions: TxVersions,
     closing: AtomicBool,
     native: tokio::sync::Mutex<Option<NativeSqliteTx>>,
     last_fencing: AtomicI64,
@@ -617,6 +619,7 @@ impl SqliteKvStorage {
         };
         Ok(Some(SqliteTx {
             state: Arc::new(SqliteTxState {
+                versions: TxVersions::default(),
                 closing: AtomicBool::new(false),
                 native: tokio::sync::Mutex::new(Some(native)),
                 last_fencing: AtomicI64::new(range_start),
@@ -652,7 +655,9 @@ impl crate::v2::Transaction for SqliteTx {
         drop(self);
         Box::pin(async move {
             let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
-            tx.commit().await.map_err(backend_err)
+            tx.commit().await.map_err(backend_err)?;
+            state.versions.mark_committed();
+            Ok(())
         })
     }
 
@@ -698,6 +703,7 @@ impl KvStorage for SqliteTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
+            state.versions.note_write(&key);
             sqlx::query(
                 "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, ?, 1) \
                  ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version = version \
@@ -717,11 +723,13 @@ impl KvStorage for SqliteTx {
         let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
+        let key = key.clone();
         Box::pin(async move {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            sqlx::query(
+            let newly_registered = state.versions.note_write(&key);
+            let removed = sqlx::query(
                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
                  ? AND key = ? AND value IS NOT NULL",
             )
@@ -729,7 +737,11 @@ impl KvStorage for SqliteTx {
             .bind(raw_key)
             .execute(&mut **tx)
             .await
-            .map_err(backend_err)?;
+            .map_err(backend_err)?
+            .rows_affected();
+            if removed == 0 {
+                state.versions.clear_no_write(&key, newly_registered);
+            }
             Ok(())
         })
     }
@@ -765,14 +777,22 @@ impl VersionedStorage for SqliteTx {
                     match r.get::<Option<Vec<u8>>, _>(0) {
                         Some(value) => Observed::Present {
                             value,
-                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                            version: state.versions.issue(
+                                0,
+                                key_owned.clone(),
+                                version.max(0) as u64,
+                            ),
                         },
                         None => Observed::Absent {
-                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                            version: state.versions.issue(
+                                0,
+                                key_owned.clone(),
+                                version.max(0) as u64,
+                            ),
                         },
                     }
                 }
-                None => Observed::Absent { version: Version::new(0, key_owned, 0) },
+                None => Observed::Absent { version: state.versions.issue(0, key_owned, 0) },
             };
             Ok(observed)
         })
@@ -789,6 +809,7 @@ impl VersionedStorage for SqliteTx {
                 let state = state.upgrade().ok_or(FINISHED_TX)?;
                 let mut guard = state.lock_active().await?;
                 let tx = guard.as_mut().expect("lock_active checked");
+                let newly_registered = state.versions.note_write(&key);
                 let inserted = sqlx::query(
                     "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, \
                      ?, 1) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version \
@@ -804,6 +825,7 @@ impl VersionedStorage for SqliteTx {
                 if inserted.is_some() {
                     return Ok(InsertOutcome::Inserted);
                 }
+                state.versions.clear_no_write(&key, newly_registered);
                 let row = sqlx::query(
                     "SELECT value, version FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
                 )
@@ -817,7 +839,7 @@ impl VersionedStorage for SqliteTx {
                         let version: i64 = r.get(1);
                         return Ok(InsertOutcome::Existing {
                             value: existing,
-                            version: Version::new(0, key.clone(), version.max(0) as u64),
+                            version: state.versions.issue(0, key.clone(), version.max(0) as u64),
                         });
                     }
                 }
@@ -840,8 +862,11 @@ impl VersionedStorage for SqliteTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            let expected_version =
-                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let expected_version = expected
+                .counter_for_tx(0, &key_owned, Some(&state.versions))
+                .and_then(|c| i64::try_from(c).ok());
+            let newly_registered =
+                expected_version.is_some() && state.versions.note_write(&key_owned);
             let updated_rows = match expected_version {
                 Some(expected_version) => sqlx::query(
                     "UPDATE teloxide_storage_v2 SET value = ?, version = version + 1 WHERE scope \
@@ -857,6 +882,9 @@ impl VersionedStorage for SqliteTx {
                 .rows_affected(),
                 None => 0,
             };
+            if updated_rows == 0 {
+                state.versions.clear_no_write(&key_owned, newly_registered);
+            }
             if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
@@ -870,7 +898,14 @@ impl VersionedStorage for SqliteTx {
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
                 r.get::<Option<Vec<u8>>, _>(0).map(|value| {
-                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                    (
+                        value,
+                        state.versions.issue(
+                            0,
+                            key_owned.clone(),
+                            r.get::<i64, _>(1).max(0) as u64,
+                        ),
+                    )
                 })
             });
             Ok(ConditionalOutcome::Changed { current })
@@ -890,8 +925,11 @@ impl VersionedStorage for SqliteTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            let expected_version =
-                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let expected_version = expected
+                .counter_for_tx(0, &key_owned, Some(&state.versions))
+                .and_then(|c| i64::try_from(c).ok());
+            let newly_registered =
+                expected_version.is_some() && state.versions.note_write(&key_owned);
             let updated_rows = match expected_version {
                 Some(expected_version) => sqlx::query(
                     "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE \
@@ -906,6 +944,9 @@ impl VersionedStorage for SqliteTx {
                 .rows_affected(),
                 None => 0,
             };
+            if updated_rows == 0 {
+                state.versions.clear_no_write(&key_owned, newly_registered);
+            }
             if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
@@ -919,7 +960,14 @@ impl VersionedStorage for SqliteTx {
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
                 r.get::<Option<Vec<u8>>, _>(0).map(|value| {
-                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                    (
+                        value,
+                        state.versions.issue(
+                            0,
+                            key_owned.clone(),
+                            r.get::<i64, _>(1).max(0) as u64,
+                        ),
+                    )
                 })
             });
             Ok(ConditionalOutcome::Changed { current })
@@ -1008,6 +1056,15 @@ impl LeaseStorage for SqliteTx {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn cas_rejects_aborted_transaction_versions() {
+        let path = temp_db_path("tx-cas-version");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        crate::v2::transaction_version_contract(&*storage, &Scope::new("tx-cas").unwrap()).await;
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
     use super::*;
     use crate::v2::Scope;
 
@@ -1285,6 +1342,40 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
         assert!(matches!(storage.acquire(k, ttl).await, Err(StorageError::Unsupported(_))));
+    }
+
+    #[tokio::test]
+    async fn sqlite_waiting_commit_cancellation_does_not_publish_versions() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-cas-waiting-commit");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"draft".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = tx.observe(&k).await.unwrap() else {
+            panic!("expected draft");
+        };
+
+        // Hold the operation gate so the commit has been polled, but no
+        // COMMIT statement can yet be submitted to the driver.
+        let state = Arc::clone(&tx.state);
+        let held = state.native.lock().await;
+        let mut commit = tx.commit();
+        assert!(futures::poll!(&mut commit).is_pending());
+        drop(commit);
+        drop(held);
+        drop(state);
+
+        storage.put(k.clone(), b"winner".to_vec()).await.unwrap();
+        assert!(matches!(
+            storage.replace_if_version(&k, version, b"wrong".to_vec()).await.unwrap(),
+            ConditionalOutcome::Changed { current: Some((ref value, _)) }
+            if value == b"winner"
+        ));
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"winner".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

@@ -172,3 +172,36 @@ async fn stopping_before_acknowledgement_preserves_the_pending_selection() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn recreated_stream_resends_selection_and_resumes_after_the_last_issued_id() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    let mut polling = Polling::builder(Bot::new("123:offline").set_api_url(url))
+        .allowed_updates(vec![AllowedUpdate::Message])
+        .build();
+    let pick = Some(json!(["message"]));
+    let mut first = Exchange::new(pick.clone(), 0, true, Some(u32::MAX - 1));
+    first.updates.push(json!({"update_id": u32::MAX, "future_update": {}}));
+    let exchanges = vec![
+        first,
+        Exchange::new(pick, i64::from(u32::MAX), true, Some(u32::MAX)),
+        Exchange::new(None, 4_294_967_296, true, None),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let mut first = Box::pin(polling.as_stream());
+            assert_eq!(first.next().await.unwrap().unwrap().id.0, u32::MAX - 1);
+            drop(first);
+
+            let stop = polling.stop_token();
+            let mut next = Box::pin(polling.as_stream());
+            assert_eq!(next.next().await.unwrap().unwrap().id.0, u32::MAX);
+            stop.stop();
+            assert!(next.next().await.is_none());
+        });
+    })
+    .await
+    .expect("resumed polling and final acknowledgement complete");
+}

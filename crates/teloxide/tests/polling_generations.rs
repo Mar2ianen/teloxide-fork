@@ -648,3 +648,29 @@ async fn polling_5xx_stacks_core_delay_and_polling_backoff() {
          500={after_500:?}"
     );
 }
+
+#[tokio::test]
+async fn uninterrupted_polling_advances_offset_after_each_batch() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), false);
+    let exchanges = vec![
+        Exchange::new(0, &[10, 11]),
+        Exchange::new(12, &[15]),
+        Exchange::new(16, &[16]),
+        Exchange::graceful(17, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let stop = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            for id in [10, 11, 15, 16] {
+                assert_eq!(stream.next().await.unwrap().unwrap().id.0, id);
+            }
+            stop.stop();
+            assert!(stream.next().await.is_none());
+        });
+    })
+    .await
+    .expect("successive batches and final acknowledgement complete");
+}

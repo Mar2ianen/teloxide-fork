@@ -392,6 +392,16 @@ macro_rules! impl_payload {
     };
     (@[multipart = $($multipart_attr:ident),*] $Method:ident req { $($reqf:ident),* } opt { $($optf:ident),*} ) => {
         impl crate::requests::MultipartPayload for $Method {
+            fn prepare_multipart(&self) -> Option<Self> {
+                crate::requests::multipart_payload::prepare_occurrences(
+                    self,
+                    |value, visit| true $(&& crate::types::InputFileLike::visit_file_refs(&value.$multipart_attr, visit))*,
+                    |value, visit| {
+                        $(crate::types::InputFileLike::visit_files_mut(&mut value.$multipart_attr, visit);)*
+                    },
+                )
+            }
+
             fn copy_files(&self, into: &mut dyn FnMut(crate::types::InputFile)) {
                 $(
                     crate::types::InputFileLike::copy_into(&self.$multipart_attr, false, into);

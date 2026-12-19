@@ -124,6 +124,44 @@ where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
+    axum_bind(bot, options, capacity, None).await
+}
+
+/// Like [`fn@axum`], but registers the requested update types explicitly and
+/// uses the given queue capacity.
+///
+/// An empty list selects Telegram's [default update subscription]; it does
+/// not preserve the previous setting. Use [`axum_with_queue_capacity`] to
+/// leave that setting unchanged. Handler hints are not used to filter it.
+///
+/// [default update subscription]: https://core.telegram.org/bots/api#setwebhook
+///
+/// # Panics
+///
+/// Panics under the same conditions as [`axum_with_queue_capacity`].
+pub async fn axum_with_allowed_updates<R>(
+    bot: R,
+    options: Options,
+    allowed_updates: Vec<AllowedUpdate>,
+    capacity: usize,
+) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
+where
+    R: Requester + Send + 'static,
+    <R as Requester>::DeleteWebhook: Send,
+{
+    axum_bind(bot, options, capacity, Some(allowed_updates)).await
+}
+
+async fn axum_bind<R>(
+    bot: R,
+    options: Options,
+    capacity: usize,
+    allowed_updates: Option<Vec<AllowedUpdate>>,
+) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
+where
+    R: Requester + Send + 'static,
+    <R as Requester>::DeleteWebhook: Send,
+{
     validate_queue_capacity(capacity);
     let Options { address, .. } = options;
 
@@ -134,7 +172,7 @@ where
     let tcp_listener =
         tokio::net::TcpListener::bind(address).await.expect("Couldn't bind to the address");
 
-    axum_with_listener(bot, options, tcp_listener, capacity).await
+    axum_with_listener(bot, options, tcp_listener, capacity, allowed_updates).await
 }
 
 async fn axum_with_listener<R>(
@@ -142,6 +180,7 @@ async fn axum_with_listener<R>(
     options: Options,
     tcp_listener: tokio::net::TcpListener,
     capacity: usize,
+    allowed_updates: Option<Vec<AllowedUpdate>>,
 ) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
 where
     R: Requester + Send + 'static,
@@ -155,7 +194,7 @@ where
     // shutdown wiring), where nothing else would ever close the
     // sender and Dispatcher shutdown would hang (hunt candidate 1).
     let (mut update_listener, stop_flag, app) =
-        axum_to_router_inner(bot, options, capacity, false).await?;
+        axum_to_router_inner(bot, options, capacity, false, allowed_updates).await?;
     let stop_token = update_listener.stop_token();
     let drop_stop_token = stop_token.clone();
 
@@ -259,7 +298,30 @@ where
     R: Requester + Send,
     <R as Requester>::DeleteWebhook: Send,
 {
-    axum_to_router_inner(bot, options, capacity, true).await
+    axum_to_router_inner(bot, options, capacity, true, None).await
+}
+
+/// Like [`axum_to_router`], but registers the requested update types explicitly
+/// and uses the given queue capacity. The subscription semantics are the same
+/// as in [`axum_with_allowed_updates`].
+///
+/// # Panics
+///
+/// Panics under the same conditions as [`axum_to_router_with_queue_capacity`].
+pub async fn axum_to_router_with_allowed_updates<R>(
+    bot: R,
+    options: Options,
+    allowed_updates: Vec<AllowedUpdate>,
+    capacity: usize,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
+    R::Err,
+>
+where
+    R: Requester + Send,
+    <R as Requester>::DeleteWebhook: Send,
+{
+    axum_to_router_inner(bot, options, capacity, true, Some(allowed_updates)).await
 }
 
 async fn axum_to_router_inner<R>(
@@ -267,6 +329,7 @@ async fn axum_to_router_inner<R>(
     mut options: Options,
     capacity: usize,
     terminate_on_stop: bool,
+    allowed_updates: Option<Vec<AllowedUpdate>>,
 ) -> Result<
     (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
     R::Err,
@@ -279,7 +342,7 @@ where
     use futures::FutureExt;
 
     validate_queue_capacity(capacity);
-    setup_webhook(&bot, &mut options).await?;
+    setup_webhook(&bot, &mut options, allowed_updates).await?;
 
     let (listener, stop_flag, router) = axum_no_setup_inner(options, capacity, terminate_on_stop);
 
@@ -479,7 +542,8 @@ fn axum_no_setup_inner(
         WebhookStream::Plain(ReceiverStream::new(rx))
     };
 
-    // FIXME: this should support `hint_allowed_updates()`
+    // A caller-supplied subscription is registered before dispatch; listener hints
+    // do not change it.
     let listener = StatefulListener::new(
         (stream, stop_token),
         tuple_first_mut,

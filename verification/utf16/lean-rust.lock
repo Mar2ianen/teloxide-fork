@@ -360,6 +360,24 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MultipartPolicy.lean:9"
 
 [[model]]
+rust = "crate::model_keep_attachment_name"
+lean = "teloxide_utf16_verification.model_keep_attachment_name"
+items = [
+  { rust = "crate::model_keep_attachment_name", hash = "sha256:3346418647a32b1d3bfa1d1021e263612887f1857eb47a57f460eaa0e2ab5cac" },
+  { rust = "crate::multipart_policy::keep_attachment_name", hash = "sha256:bd63ec4a9a5866bfb75ea9646074308254e436149bc2a9aba44fbb51f571ff91" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "multipart_occurrence_spec.keep_attachment_name"
+spec_block = "crate::multipart_occurrence_spec"
+spec_hash = "sha256:17368979617cc4f98a884cece0b4218b5ffa8edb174a597030a682b4c2a0aea9"
+hash = "sha256:0dbab2bf0b5cdaeeba76a787fcb75baaa3e5e7b295a9829c0e9358b9719f7be3"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/MultipartOccurrence.lean:9"
+
+[[model]]
 rust = "crate::model_ephemeral_address"
 lean = "teloxide_utf16_verification.model_ephemeral_address"
 items = [
@@ -871,3 +889,40 @@ hash = "sha256:0a72e2be332276b446065584ad4ccf47b049e12b58403e49d587a30740c84d7e"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/GameScoreAdmission.lean:8"
+
+[[model]]
+rust = "crate::model_outbox_heartbeat"
+lean = "teloxide_utf16_verification.model_outbox_heartbeat"
+items = [
+  { rust = "crate::model_outbox_heartbeat", hash = "sha256:c60720738f70586ffff152e822a886be8382022927537623339302c46c4f6006" },
+  { rust = "crate::outbox_heartbeat_policy::admit_timer_deadline", hash = "sha256:c4b760b3c81230ab2aa9f63e4e9037b8f2f0c3e929bc4197a84af8c0df33802a" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbox_heartbeat_spec.admit"
+spec_block = "crate::outbox_heartbeat_spec"
+spec_hash = "sha256:9c6234e6f7d251225c2a9ad3d40d56ffa1d0d601b8d87034d70a345c3b99672b"
+hash = "sha256:18ef3c2522851c3b6567e01cdcee9ec399950f76b0769e258d8ece56f378e524"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/OutboxHeartbeat.lean:9"
+
+[[model]]
+rust = "crate::model_drafter_timer_deadline"
+lean = "teloxide_utf16_verification.model_drafter_timer_deadline"
+items = [
+  { rust = "crate::drafter_timer_deadline_policy::admit_deadline", hash = "sha256:98f83857fe7781e2284b2a9b2b1819ad93de0280ca05bb85fd5be2677c5e2c73" },
+  { rust = "crate::drafter_timer_deadline_policy::enclosed_deadline", hash = "sha256:9a2b2a74d65779b0eafe3797e3f47d9df0572bb573bbadeac1b43741bfbcd3f8" },
+  { rust = "crate::model_drafter_timer_deadline", hash = "sha256:28a73ba5fec3117776f64a1bd4166a4ed0f3c927ab9bbbebffeb378356b8da5d" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "drafter_timer_deadline_spec.choose"
+spec_block = "crate::drafter_timer_deadline_spec"
+spec_hash = "sha256:196868b82723cf0638bffb3dbbd5f9ddb9276165b7ff61b9909eaedb57f4d1af"
+hash = "sha256:958f9540cdc0d39ab20b1b2410167b95456d5206098c504e364d8ae759aa937b"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DrafterTimerDeadline.lean:9"

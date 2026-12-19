@@ -7,6 +7,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_r
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.game_score_spec
@@ -18,9 +19,11 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_occurrence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_scheduler_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbox_heartbeat_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
@@ -133,6 +136,12 @@ def teloxide_utf16_verification.model_should_apply_default.impl : type_of% @pars
 def teloxide_utf16_verification.model_empty_json_object.impl : type_of% @multipart_policy_spec.empty_object_bytes := @multipart_policy_spec.empty_object_bytes
 
 @[csimp] theorem teloxide_utf16_verification.model_empty_json_object.csimp : @multipart_policy_spec.empty_object_bytes = @teloxide_utf16_verification.model_empty_json_object.impl := rfl
+
+/-- `multipart_occurrence_spec.keep_attachment_name` runs the Rust function `crate::model_keep_attachment_name`: `teloxide_utf16_verification.model_keep_attachment_name.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_keep_attachment_name(_,_)"]
+def teloxide_utf16_verification.model_keep_attachment_name.impl : type_of% @multipart_occurrence_spec.keep_attachment_name := @multipart_occurrence_spec.keep_attachment_name
+
+@[csimp] theorem teloxide_utf16_verification.model_keep_attachment_name.csimp : @multipart_occurrence_spec.keep_attachment_name = @teloxide_utf16_verification.model_keep_attachment_name.impl := rfl
 
 /-- `ephemeral_address_spec.address_code` runs the Rust function `crate::model_ephemeral_address`: `teloxide_utf16_verification.model_ephemeral_address.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_ephemeral_address(_)"]
@@ -295,3 +304,15 @@ def teloxide_utf16_verification.model_command_route_step.impl : type_of% @comman
 def teloxide_utf16_verification.model_game_score_admission.impl : type_of% @game_score_spec.admissible := @game_score_spec.admissible
 
 @[csimp] theorem teloxide_utf16_verification.model_game_score_admission.csimp : @game_score_spec.admissible = @teloxide_utf16_verification.model_game_score_admission.impl := rfl
+
+/-- `outbox_heartbeat_spec.admit` runs the Rust function `crate::model_outbox_heartbeat`: `teloxide_utf16_verification.model_outbox_heartbeat.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_heartbeat(_,_)"]
+def teloxide_utf16_verification.model_outbox_heartbeat.impl : type_of% @outbox_heartbeat_spec.admit := @outbox_heartbeat_spec.admit
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_heartbeat.csimp : @outbox_heartbeat_spec.admit = @teloxide_utf16_verification.model_outbox_heartbeat.impl := rfl
+
+/-- `drafter_timer_deadline_spec.choose` runs the Rust function `crate::model_drafter_timer_deadline`: `teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
+def teloxide_utf16_verification.model_drafter_timer_deadline.impl : type_of% @drafter_timer_deadline_spec.choose := @drafter_timer_deadline_spec.choose
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_timer_deadline.csimp : @drafter_timer_deadline_spec.choose = @teloxide_utf16_verification.model_drafter_timer_deadline.impl := rfl

@@ -93,31 +93,20 @@ pub enum InputMedia {
 
 impl InputFileLike for InputMedia {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::Photo(media) => media.copy_into(only_attachments, into),
-            Self::Video(media) => media.copy_into(only_attachments, into),
-            Self::Animation(media) => media.copy_into(only_attachments, into),
-            Self::Audio(media) => media.copy_into(only_attachments, into),
-            Self::Document(media) => media.copy_into(only_attachments, into),
-            Self::LivePhoto(media) => {
-                media.media.copy_into(only_attachments, into);
-                media.photo.copy_into(only_attachments, into);
-            }
-        }
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::Photo(media) => media.move_into(only_attachments, into),
-            Self::Video(media) => media.move_into(only_attachments, into),
-            Self::Animation(media) => media.move_into(only_attachments, into),
-            Self::Audio(media) => media.move_into(only_attachments, into),
-            Self::Document(media) => media.move_into(only_attachments, into),
-            Self::LivePhoto(media) => {
-                media.media.move_into(only_attachments, into);
-                media.photo.move_into(only_attachments, into);
-            }
-        }
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.files().for_each(visit);
+        true
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.files_mut().for_each(visit);
     }
 }
 

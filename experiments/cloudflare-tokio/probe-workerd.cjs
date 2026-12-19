@@ -46,6 +46,31 @@ async function botApiFixture(request, method, recordMethod = true) {
     assert.equal(attachment.name, field === "document" ? "fixture.bin" : "fixture.jpg");
     assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), Buffer.from([0, 128, 255, ...Buffer.from("payload")]));
     result = fixtureMessage;
+  } else if (method === "SendMediaGroup") {
+    const form = await request.formData();
+    assert.equal(form.get("chat_id"), "42");
+    const media = JSON.parse(form.get("media"));
+    assert.equal(media.length, 3);
+    const expected = [
+      ["fixture-first.jpg", "shared-photo-data"],
+      ["fixture-second.jpg", "shared-photo-data"],
+      ["fixture-other.jpg", "other-photo-data"],
+    ];
+    const keys = [];
+    for (const [index, item] of media.entries()) {
+      assert.equal(item.type, "photo");
+      assert.match(item.media, /^attach:\/\//);
+      const key = item.media.slice("attach://".length);
+      keys.push(key);
+      const parts = form.getAll(key);
+      assert.equal(parts.length, 1, `one file part expected for occurrence ${index}`);
+      const [filename, bytes] = expected[index];
+      assert.equal(parts[0].name, filename);
+      assert.deepEqual(Buffer.from(await parts[0].arrayBuffer()), Buffer.from(bytes));
+    }
+    assert.equal(new Set(keys).size, expected.length);
+    assert.deepEqual([...form.keys()].sort(), ["chat_id", "media", ...keys].sort());
+    result = [74, 75, 76].map((message_id) => ({ ...fixtureMessage, message_id }));
   } else if (method === "EditMessageText") {
     const form = await request.formData();
     assert.deepEqual(Object.fromEntries(form), {
@@ -84,6 +109,9 @@ async function outboundFixture(request) {
       case "/gateway//telegram/botfixture/SendPhoto":
         transportReceipts.push("prefix-multipart");
         return botApiFixture(request, "SendPhoto", false);
+      case "/gateway//telegram/botfixture/SendMediaGroup":
+        transportReceipts.push("prefix-multipart-occurrences");
+        return botApiFixture(request, "SendMediaGroup", false);
       case "/gateway//telegram/file/botfixture/writer/my%20photo.jpg":
         assert.equal(request.method, "GET");
         transportReceipts.push("prefix-writer");
@@ -338,7 +366,9 @@ async function procMemory() {
       const [transport] = await request("/probe/fetch-fixture");
       assert.deepEqual(transport, [
         "json", "document", "photo", "download",
-        "prefix-json", "prefix-multipart", "prefix-writer", "prefix-stream",
+        "prefix-json", "prefix-multipart",
+        "prefix-multipart-occurrences", "prefix-multipart-occurrences",
+        "prefix-writer", "prefix-stream",
       ]);
       assert.deepEqual(transportReceipts, transport);
 

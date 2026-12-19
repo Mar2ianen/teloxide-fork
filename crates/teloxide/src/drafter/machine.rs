@@ -2793,13 +2793,30 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn preview_transient_backoff_doubles_caps_and_resets_after_success() {
-        async fn tick(ms: u64) {
-            tokio::time::advance(Duration::from_millis(ms)).await;
-            for _ in 0..3 {
-                tokio::task::yield_now().await;
+        struct PreviewStarts(tokio::sync::mpsc::UnboundedSender<Instant>);
+
+        impl DrafterObserver for PreviewStarts {
+            fn record(&self, event: DrafterEvent) {
+                if event.kind == DrafterEventKind::PreviewStart {
+                    let _ = self.0.send(Instant::now());
+                }
             }
         }
 
+        async fn next(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Instant>) -> Instant {
+            tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap().unwrap()
+        }
+
+        fn assert_delay(from: Instant, to: Instant, ms: u64) {
+            let elapsed = to.duration_since(from);
+            // Tokio may round a sleep deadline up to the next tick.
+            assert!(
+                (Duration::from_millis(ms)..=Duration::from_millis(ms + 1)).contains(&elapsed),
+                "expected {ms}ms plus at most one timer tick, got {elapsed:?}"
+            );
+        }
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let previews = Arc::new(Mutex::new(Vec::new()));
         let backend = ClassifiedBackend {
             previews: Arc::clone(&previews),
@@ -2818,7 +2835,7 @@ mod tests {
             preview_message_id: None,
             expires_without_refresh: false,
         };
-        let (drafter, sink) = Drafter::snapshots(
+        let (drafter, sink) = Drafter::snapshots_with_observer(
             backend,
             NoopLimiter,
             DraftConfig {
@@ -2828,26 +2845,23 @@ mod tests {
                 retry_max: Duration::from_millis(60),
                 ..DraftConfig::default()
             },
+            Arc::new(PreviewStarts(tx)),
         )
         .unwrap();
 
         sink.update("first".to_owned()).unwrap();
-        tick(2).await;
-        assert_eq!(previews.lock().unwrap().len(), 1);
-        for (index, delay) in [20, 40, 60, 60].into_iter().enumerate() {
-            tick(delay - 1).await;
-            assert_eq!(previews.lock().unwrap().len(), index + 1, "retry was early");
-            tick(1).await;
-            assert_eq!(previews.lock().unwrap().len(), index + 2, "retry was late");
+        let mut previous = next(&mut rx).await;
+        for delay in [20, 40, 60, 60] {
+            let current = next(&mut rx).await;
+            assert_delay(previous, current, delay);
+            previous = current;
         }
         drafter.flush().await.unwrap();
 
         sink.update("second".to_owned()).unwrap();
-        tick(2).await;
-        assert_eq!(previews.lock().unwrap().len(), 6);
-        tick(19).await;
-        assert_eq!(previews.lock().unwrap().len(), 6);
-        tick(1).await;
+        let first = next(&mut rx).await;
+        let retry = next(&mut rx).await;
+        assert_delay(first, retry, 20);
         assert_eq!(
             previews.lock().unwrap().as_slice(),
             ["first", "first", "first", "first", "first", "second", "second"]

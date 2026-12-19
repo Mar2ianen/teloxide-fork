@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add opt-in Axum webhook registration helpers with explicit `allowed_updates`.
+  Existing registration helpers still preserve Telegram's prior subscription.
+
 - [**BC**] Preserve the tag and extension fields when archiving unknown
   message entities; typed Bot requests reject them before transport (#662).
   See the migration guide for the new unknown-entity match arm.

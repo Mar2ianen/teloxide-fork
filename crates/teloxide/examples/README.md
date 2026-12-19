@@ -12,4 +12,4 @@ The `drafter` example demonstrates a native private-chat draft, explicit
 applications should share one `InProcessRateLimiter` across all drafters using
 the same bot token.
 
-Run it with `cargo run -p teloxide --features drafter --example drafter`.
+Run it with `cargo run -p telorite --features drafter --example drafter`.

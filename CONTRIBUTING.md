@@ -2,7 +2,7 @@
 
 **English** · [Русский](CONTRIBUTING.ru.md)
 
-This is the maintained fork at [Mar2ianen/teloxide-fork](https://github.com/Mar2ianen/teloxide-fork). Contributions in English and Russian are welcome. Use the fork's [issues](https://github.com/Mar2ianen/teloxide-fork/issues) and pull requests for fork-specific work; upstream has its own [repository](https://github.com/teloxide/teloxide). For questions and vulnerability reporting see [Support](SUPPORT.md) and [Security](SECURITY.md).
+This is the maintained fork at [Telorite/telorite](https://github.com/Telorite/telorite). Contributions in English and Russian are welcome. Use the fork's [issues](https://github.com/Telorite/telorite/issues) and pull requests for fork-specific work; upstream has its own [repository](https://github.com/teloxide/teloxide). For questions and vulnerability reporting see [Support](SUPPORT.md) and [Security](SECURITY.md).
 
 ## Before working
 
@@ -32,7 +32,7 @@ For Bot API changes, freeze the exact official documentation, update source sche
 
 - [Release procedure](RELEASE_PROCEDURE.md) and [release governance](docs/development/release.md).
 - [Existing quality guide](docs/testing.md).
-- [Historical upstream contributor guide as retained in this fork](https://github.com/Mar2ianen/teloxide-fork/blob/1c83f30fbb6df90c0349f20b1745dae2d5f35418/CONTRIBUTING.md) — useful examples for payload generation and maintainer tools; its upstream branch/PR workflow is superseded by this fork's current policy.
+- [Historical upstream contributor guide as retained in this fork](https://github.com/Telorite/telorite/blob/1c83f30fbb6df90c0349f20b1745dae2d5f35418/CONTRIBUTING.md) — useful examples for payload generation and maintainer tools; its upstream branch/PR workflow is superseded by this fork's current policy.
 
 Be respectful and constructive; see [Code of Conduct](CODE_OF_CONDUCT.md).
 

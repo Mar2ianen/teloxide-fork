@@ -1,6 +1,6 @@
 //! Authentication and OAuth primitives for teloxide applications.
 //!
-//! Layered design (see the [crate README](https://github.com/Mar2ianen/teloxide-fork/tree/next/crates/teloxide-auth)):
+//! Layered design (see the [crate README](https://github.com/Telorite/telorite/tree/next/crates/teloxide-auth)):
 //! identity providers verify proofs (Telegram widget / Mini App
 //! `initData` / bot confirmation), [`Principal`] carries the authenticated
 //! subject, and authorization policy stays with the consumer. The opt-in

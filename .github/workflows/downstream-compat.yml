@@ -19,7 +19,7 @@ jobs:
       # The consumer checkout is temporary. Keep only Cargo build state in the
       # cached location; the consumer is still fetched and checked each run.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/downstream-compat
-    continue-on-error: true # Advisory: external projects cannot block Teloxide.
+    continue-on-error: true # Advisory: external projects cannot block Telorite.
     strategy:
       fail-fast: false
       matrix:
@@ -34,5 +34,7 @@ jobs:
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           workspaces: ". -> target/downstream-compat"
-      - name: Compile public consumer against proposed fork
+      - name: Test downstream manifest rewriting offline
+        run: python3 -B scripts/test_check_downstream.py
+      - name: Compile public consumer against proposed checkout
         run: python3 scripts/check_downstream.py "${{ matrix.project }}"

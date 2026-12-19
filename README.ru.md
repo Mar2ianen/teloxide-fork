@@ -1,57 +1,74 @@
-# Teloxide — форк
+# Telorite
 
-[English](README.md) · **Русский**
+**Фреймворк для Telegram-ботов на Rust, основанный на [Teloxide](https://github.com/teloxide/teloxide).**
 
-[Teloxide](https://github.com/teloxide/teloxide) — фреймворк для разработки Telegram-ботов на Rust. Этот репозиторий — форк Telorite, нацеленный на актуальную поддержку Telegram Bot API, совместимость и качество реализации.
+Начни с одного асинхронного обработчика. Когда бот вырастет, добавляй
+типизированную маршрутизацию, хранение состояния и общую очередь отправки,
+не переписывая приём обновлений и отправку ответов.
 
-## Возможности
-
-- Типизированный Telegram Bot API, long polling, webhooks и управляемое завершение работы.
-- Декларативная маршрутизация обновлений на основе `dptree`, команды и диалоги.
-- Независимо версионируемые крейты `teloxide`, `teloxide-core` и `teloxide-macros`.
-- Дополнительные runtime-компоненты и возможности включаются явно через features.
-- Проверка корректности UTF-16 offsets и других формализованных правил с использованием Lean/Aeneas; границы доказательств описаны в документации. Это не заявление о формальной верификации всей библиотеки.
-
-[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [English](README.md) · [Покрытие Bot API 10.5](docs/bot-api-10.5/README.md) · [MIT](LICENSE)
-
-[**Экспериментальный компонент: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
-В линейке 0.21 отдельный крейт статистики доступен для пробного использования.
-Стабильность для продакшена не гарантируется; для интеграции закрепи проверенную ревизию.
-
-## Имена пакетов форка
-
-Для crates.io форк использует имена `telorite` и `telorite-*`, отдельно от
-upstream-пакетов `teloxide`. Основной крейт импортируется как `telorite`.
-Существующие импорты `teloxide::` можно сохранить через Cargo-алиас
-`teloxide = { package = "telorite", version = "…" }`, подставив реально
-опубликованную версию. У вспомогательных крейтов имена Rust-библиотек
-сохранены. Переименование не означает публикацию.
+[Быстрый старт](#быстрый-старт) · [Руководство](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md) · [Примеры](https://github.com/Telorite/telorite/tree/next/crates/teloxide/examples) · [Аудит Bot API 10.5](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) · [English](https://github.com/Telorite/telorite/blob/next/README.md)
 
 ## Быстрый старт
 
-Полная инструкция по установке, примеры ботов, список features и дополнительные материалы находятся в [английском README](README.md). Используйте фактически выпущенный тег нужного крейта и его release notes. Версии форка и upstream не обязательно совпадают; наличие Git-тега не гарантирует публикацию на crates.io.
+Создай бота через [@BotFather](https://t.me/BotFather) и проект через
+`cargo new my_bot`. Понадобится Rust **1.94 или новее**. Добавь зависимости:
 
-- [Релизы форка](https://github.com/Mar2ianen/teloxide-fork/releases)
-- [История изменений](CHANGELOG.md)
-- [Миграция](MIGRATION_GUIDE.md)
-- [Руководство по dptree](DPTREE_GUIDE.md)
-- [Rich text](docs/RICH_TEXT.md)
-- [Outbound scheduler](docs/OUTBOUND_SCHEDULER.md)
+```toml
+[dependencies]
+telorite = { git = "https://github.com/Telorite/telorite", rev = "29b84d89cd8d0c849ea67b2442951132d20329ce" }
+tokio = { version = "1.39", features = ["macros", "rt-multi-thread"] }
+```
 
-## Вклад в проект
+Сохрани этот код в `src/main.rs`. Напиши боту, и он бросит кубик в ответ.
 
-Принимаются вклады на русском и английском языках. От человека не требуется знание Lean для подачи PR: недостающие доказательства перед merge выполняет мейнтейнер. Для агентских изменений production-кода формальная верификация обязательна в самой задаче агента.
+```rust,no_run
+use telorite::prelude::*;
 
-- [Правила для контрибьюторов](CONTRIBUTING.ru.md)
-- [Инструкции для агентов](AGENTS.md)
-- [Формальная верификация](docs/development/verification.md)
-- [Историческая совместимость](docs/development/compatibility.md)
-- [Поддержка](SUPPORT.ru.md)
-- [Безопасность](SECURITY.ru.md)
-- [Правила поведения](CODE_OF_CONDUCT.ru.md)
+#[tokio::main]
+async fn main() {
+    telorite::repl(Bot::from_env(), |bot: Bot, msg: Message| async move {
+        bot.send_dice(msg.chat.id).await?;
+        Ok(())
+    })
+    .await;
+}
+```
 
-Это русскоязычная обзорная страница, а не полный перевод примеров и release-specific разделов английского README. Актуальные версии и полный API следует проверять по релизам и документации соответствующего крейта.
+Задай `TELOXIDE_TOKEN` в окружении и запусти `cargo run`. Не добавляй токен
+в Git. В [руководстве](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md#getting-started) есть команды настройки для Linux,
+macOS и Windows.
 
-## Стабильность
+Зависимость закреплена на неизменяемой ревизии Git, а не на версии с crates.io.
+Пакет `teloxide` в реестре относится к исходному проекту.
 
-[Политика стабильности и совместимости](STABILITY.ru.md) описывает независимое версионирование крейтов, изменения Telegram Bot API и разбор исторических расхождений.
+## Что можно собрать
+
+- **Telegram Bot API 10.5.** Типизированные запросы и обновления. Поддержанные возможности и расхождения описаны в [аудите API](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md).
+- **Маршрутизация обновлений.** Long polling или webhooks, обработчики на [dptree](https://github.com/Telorite/telorite/blob/next/DPTREE_GUIDE.md) и [типизированные команды](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md#commands) с feature `macros`.
+- **Управляемая очередь отправки.** [`OutboundQueue`](https://github.com/Telorite/telorite/blob/next/docs/OUTBOUND_SCHEDULER.md) позволяет делить лимиты между отправителями. Обычные запросы `Bot` не используют её автоматически.
+- **Форматирование и черновики.** [Обработка HTML и Markdown](https://github.com/Telorite/telorite/blob/next/docs/RICH_TEXT.md) и [асинхронная отправка черновиков](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md#optional-runtime-features) включаются отдельно.
+
+### Состояние и диалоги
+
+[Хранилище диалогов](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md#dialogues-management) сохраняет состояние
+разговора между обновлениями. [Storage V2](https://github.com/Telorite/telorite/tree/next/crates/teloxide-storage)
+предоставляет отдельный KV API с пространствами ключей, условной записью
+и арендами. [Крейт статистики](https://github.com/Telorite/telorite/tree/next/crates/teloxide-statistics)
+в линейке 0.21 остаётся экспериментальным.
+
+## Платформы и релизы
+
+**Linux — Tier 1.** macOS, Windows, FreeBSD и WASM — Tier 2, с
+[отдельными проверками перед релизом](https://github.com/Telorite/telorite/blob/next/docs/development/release.md#required-release-platform-checks).
+[Эксперимент Workers](https://github.com/Telorite/telorite/tree/next/experiments/cloudflare-tokio)
+проверяет отдельные сценарии в Workerd. У обычного WASM свой набор проверок;
+ни тот, ни другой не подтверждают полный паритет с нативным Dispatcher.
+
+[Релизы](https://github.com/Telorite/telorite/releases) · [Миграция](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md) · [Имена пакетов и алиасы](https://github.com/Telorite/telorite/blob/next/docs/releases/telorite-packaging.md)
+
+## Сообщество
+
+В основе Telorite — работа проекта [Teloxide](https://github.com/teloxide/teloxide)
+и его контрибьюторов. Принимаем вклады на русском и английском.
+
+[Как внести вклад](https://github.com/Telorite/telorite/blob/next/CONTRIBUTING.ru.md) · [Поддержка](https://github.com/Telorite/telorite/blob/next/SUPPORT.ru.md) · [Безопасность](https://github.com/Telorite/telorite/security/policy) · [MIT](https://github.com/Telorite/telorite/blob/next/LICENSE)

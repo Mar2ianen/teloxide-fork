@@ -1,6 +1,6 @@
 [assign]
 warn_non_default_branch = true
-contributing_url = "https://github.com/teloxide/teloxide/blob/master/CONTRIBUTING.md"
+contributing_url = "https://github.com/Telorite/telorite/blob/next/CONTRIBUTING.md"
 users_on_vacation = ["@syrtcevvi"]
 
 [assign.adhoc_groups]

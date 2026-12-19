@@ -1,7 +1,7 @@
 [package]
 name = "telorite-auth"
 version = "0.1.0"
-description = "Authentication and OAuth primitives for teloxide applications: Telegram identity providers, principals, grants, and a storage-backed OAuth2 authorization server core"
+description = "Authentication and OAuth primitives for Telorite applications: Telegram identity providers, principals, grants, and a storage-backed OAuth2 authorization server core"
 
 rust-version.workspace = true
 

@@ -28,18 +28,21 @@ with rustc 1.100.1, target `x86_64-unknown-linux-gnu`, a release build
 excludes heap allocations for fields such as strings and boxed child messages,
 and is neither the memory cost of an update nor a memory limit.
 
-### teloxide — pinned dptree fork
+### Telorite — use the same dptree package as the dispatcher
 
-Teloxide's dispatcher uses the exact Git revision of dptree
-`0.6.0`, without enabling tagged dependencies. Prefer
-`use teloxide::dptree;` for handler construction. A direct registry
-dependency on dptree 0.5.1 produces different Rust types even when the
-type names match. If an application needs a separate dptree dependency,
-use the same URL and revision as Teloxide:
+If you use the facade's re-export, remove any direct dptree dependency and
+import `telorite::dptree` (or `teloxide::dptree` if you kept a Cargo alias).
+If your application also imports dptree directly, switch it to the same
+crates.io package and version as the facade:
 
 ```toml
-dptree = { git = "https://github.com/Telorite/dptree.git", rev = "62de4ec39a14eb919355474d2f5ff0550579ceb1" }
+dptree = { package = "telorite-dptree", version = "=0.6.0" }
 ```
+
+The Rust import stays `dptree`. Remove the old Git pin or upstream
+`dptree` dependency: Cargo treats different package names or sources as
+different packages even at the same version, and their handler and
+dependency-map types cannot be mixed.
 
 Check manually composed handlers for unreachable continuations and for
 the fork's construction-time composition limit. Do not rely on the

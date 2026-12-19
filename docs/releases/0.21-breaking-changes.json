@@ -316,21 +316,24 @@
       "migration": "ChatId::try_from(user_id)? instead of user_id.into() where the old conversion was unchecked.",
       "constraints": "Audit transitive conversion, blanket TryFrom conflict and Telegram domain; prove distinct valid IDs remain distinct.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "not audited separately; verified checked Rust conversions",
+        "ron": "not audited",
+        "cbor": "not audited",
+        "persistence": "not audited"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "21a352215b5ca0a31571278adfd641929e05c19e",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": [
+          "crates/teloxide-core/tests/user_chat_identity.rs"
+        ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 789
     },
     {
       "id": "BC-021-09",
@@ -340,7 +343,7 @@
       "affected_api": "SetGameScore.chat_id; Requester; payload and adaptors",
       "old_contract": "u32",
       "new_contract": "ChatId with signed and wide IDs",
-      "reason": "Bot API chat identity",
+      "reason": "Bot API chat identity; #834 ports Olya’s original #690 to the current generator.",
       "categories": [
         "source",
         "wire"
@@ -350,21 +353,24 @@
       "migration": "Pass ChatId(raw_i64) rather than a u32 variable.",
       "constraints": "Required for 0.21; concrete generator/payload changes need separate approval.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "Preserves negative and wide ChatId values on the SetGameScore request.",
+        "ron": "not audited",
+        "cbor": "not audited",
+        "persistence": "not applicable"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "6231ce74231abbae242bc38c3a14d905eacbd665",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/tests/set_game_score_chat_id.rs"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 834
     },
     {
       "id": "BC-021-10",
@@ -557,21 +563,25 @@
       "migration": "Handle info.kind.as_ref() as optional; keep extension fields when rebuilding.",
       "constraints": "Check round-trips and recognized/extension-key collisions.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "Metadata-only and extension fields tested, including nested replies.",
+        "ron": "not audited",
+        "cbor": "Native CBOR tests preserve opaque fields and fractional coordinates.",
+        "persistence": "JSON fixture coverage only; not a general archive compatibility claim."
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "3a77fb2986318a6b494104030f29dac6f26ad031",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/tests/external_reply_wire.rs",
+          "crates/teloxide/tests/external_reply_serde_contract.rs"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 788
     },
     {
       "id": "BC-021-15",
@@ -580,7 +590,7 @@
       ],
       "affected_api": "PollType; Poll/Update decoding",
       "old_contract": "Closed enum",
-      "new_contract": "Unknown(String) preserves a new tag",
+      "new_contract": "ReportedPollType::Unknown(String) preserves a new inbound tag; outgoing PollType stays closed.",
       "reason": "Forward-compatible intake without dropping an update",
       "categories": [
         "source",
@@ -588,24 +598,28 @@
       ],
       "compile_detection": "yes",
       "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
-      "migration": "Add an Unknown(tag) match arm; stop assuming Copy if the existing build relies on it.",
+      "migration": "Use ReportedPollType when matching Poll.kind and handle Unknown(tag). Keep PollType for sendPoll.",
       "constraints": "Test exhaustive matches, supported formats and malformed known data.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "Known and unfamiliar inbound poll tags are preserved, including Update decoding.",
+        "ron": "New inbound tags round-trip as strings; legacy bare enum tags require explicit migration.",
+        "cbor": "Native CBOR roundtrip of known and unfamiliar tags.",
+        "persistence": "Migrate the bare enum tag to a quoted string in legacy RON poll archives."
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "e0c069c5912e8f45e8c03f5c173e237d708e6003",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/tests/reported_poll_type.rs",
+          "crates/teloxide/tests/poll_type_cbor.rs"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 823
     },
     {
       "id": "BC-021-16",
@@ -1363,7 +1377,9 @@
     },
     {
       "id": "BC-021-35",
-      "pull_requests": [],
+      "pull_requests": [
+        917
+      ],
       "affected_api": "SetGameScore.score; SetGameScoreInline.score; Requester and adaptors",
       "old_contract": "u64; scores outside the server int32 domain could be serialized",
       "new_contract": "i32; a negative score is rejected before Bot transport",
@@ -1383,9 +1399,9 @@
         "cbor": "not audited",
         "persistence": "not applicable"
       },
-      "integration_status": "pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "b00f9e4bd2f21f91aa9561fb74cda706cf15ff82",
       "evidence": {
         "compile_fail": [
           "requests::validation module migration doctest"
@@ -1399,8 +1415,11 @@
         "wire": [
           "game_score_requesters_keep_valid_boundaries_and_targets_on_the_wire"
         ],
-        "formal": []
-      }
+        "formal": [
+          "https://github.com/Telorite/telorite/actions/runs/50381847698"
+        ]
+      },
+      "integration_pull_request": 917
     },
     {
       "id": "BC-021-L01",

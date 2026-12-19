@@ -8,6 +8,7 @@ on:
       - Cargo.lock
       - crates/teloxide/Cargo.toml
       - crates/teloxide/src/dispatching/**
+      - crates/teloxide/src/drafter/**
       - crates/teloxide-core/Cargo.toml
       - crates/teloxide-core/src/net.rs
       - crates/teloxide-core/src/net/**

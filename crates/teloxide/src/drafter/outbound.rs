@@ -77,7 +77,8 @@ pub enum DrafterRequestError {
     Inner(RequestError),
     /// The request could not be admitted and was never executed.
     Acquire(OutboundAcquireError),
-    /// An admitted Telegram request exceeded the configured request timeout.
+    /// The request exceeded its configured timeout, or could not start
+    /// because its timeout deadline was not representable.
     Timeout,
 }
 
@@ -131,6 +132,10 @@ impl DrafterRequestContext {
     }
 
     /// Configures the timeout applied only after a request receives a permit.
+    ///
+    /// If neither this timeout nor an enclosing deadline is representable,
+    /// [`Self::execute`] returns [`DrafterRequestError::Timeout`] without
+    /// invoking the request.
     #[must_use]
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
@@ -185,7 +190,15 @@ impl DrafterRequestContext {
                 );
                 tokio::time::timeout_at(deadline, request()).await
             }
-            (Some(timeout), None) => tokio::time::timeout(timeout, request()).await,
+            (Some(timeout), None) => {
+                let Some(deadline) =
+                    super::machine::checked_timer_deadline(tokio::time::Instant::now(), timeout)
+                else {
+                    permit.complete(DrafterPermitCompletion::NoRequest).await;
+                    return Err(DrafterRequestError::Timeout);
+                };
+                tokio::time::timeout_at(deadline, request()).await
+            }
             (None, _) => Ok(request().await),
         };
         let result = match result {
@@ -436,6 +449,45 @@ mod tests {
         tokio::time::advance(Duration::from_secs(55)).await;
         second.await.unwrap();
         assert!(request_started.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unrepresentable_request_timeout_does_not_invoke_or_charge_either_permit() {
+        let queue = OutboundQueue::new_spawn(OutboundSettings {
+            limits: OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: Vec::new(),
+            },
+            queue_capacity: 16,
+            aging: AgingPolicy { quantum: Duration::from_secs(1), max_boost: u8::MAX },
+        })
+        .unwrap();
+        let limiter = DrafterOutboundLimiter::new(queue);
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let initial =
+            limiter.acquire(key, DrafterPriority::Final, DrafterRequestClass::Send).await.unwrap();
+        let mut context = limiter
+            .request_context(initial, key, DrafterPriority::Final)
+            .unwrap()
+            .with_request_timeout(Duration::MAX);
+
+        let now = tokio::time::Instant::now();
+        let mut calls = Vec::new();
+        // Exercise both the transferred initial permit and a newly acquired one.
+        for class in [DrafterRequestClass::Send, DrafterRequestClass::Mutation] {
+            let result = context
+                .execute(class, || {
+                    calls.push(class);
+                    std::future::ready(Ok(()))
+                })
+                .await;
+            assert!(matches!(result, Err(DrafterRequestError::Timeout)));
+        }
+        assert!(calls.is_empty());
+
+        let mut context = context.with_request_timeout(Duration::from_millis(20));
+        context.execute(DrafterRequestClass::Send, || async { Ok(()) }).await.unwrap();
+        assert_eq!(tokio::time::Instant::now(), now, "unused permits must not spend quota");
     }
 
     #[tokio::test(start_paused = true)]

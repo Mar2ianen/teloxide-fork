@@ -2,7 +2,7 @@ use std::{future::Future, sync::Arc};
 
 use bytes::Bytes;
 #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-use futures::stream::unfold;
+use futures::stream::try_unfold;
 use futures::{
     future::{ready, Either},
     stream::once,
@@ -188,6 +188,10 @@ pub fn stream_local_file(
 
 /// Download a file from Telegram as [`Stream`].
 ///
+/// For native HTTP downloads, a response body error is yielded once and
+/// ends the stream. Bytes received before the error are still part of the
+/// stream.
+///
 /// Note: if you don't need to use a different (from you're bot) client and
 /// don't need to get *all* performance (and you don't, c'mon it's very io-bound
 /// job), then it's recommended to use [`Download::download_file_stream`].
@@ -202,12 +206,10 @@ pub fn download_file_stream(
         #[cfg(all(target_os = "emscripten", feature = "workers"))]
         Ok(res) => Either::Left(res.bytes_stream()),
         #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-        Ok(res) => Either::Left(unfold(res, |mut res| async {
-            match res.chunk().await {
-                Err(err) => Some((Err(err), res)),
-                Ok(Some(c)) => Some((Ok(c), res)),
-                Ok(None) => None,
-            }
+        Ok(res) => Either::Left(try_unfold(res, |mut res| async {
+            // Body errors are terminal; retaining the response can keep
+            // yielding the same timeout on every poll.
+            Ok(res.chunk().await?.map(|chunk| (chunk, res)))
         })),
         Err(err) => Either::Right(once(ready(Err(err)))),
     })

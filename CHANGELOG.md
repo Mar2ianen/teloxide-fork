@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Reject duplicate Bot API error codes without treating retry or migration
+  parameters as authorization to replay a request (#273).
+- Native HTTP file streams now stop after yielding a response body error,
+  instead of repeating the same timeout indefinitely.
+- Rebind repeated Rich and Inline multipart attachments with unique names in
+  each request while preserving file names and bytes (#397).
+
 - **Package names:** this fork uses `telorite` and `telorite-*` for the
   planned crates.io distribution. The facade's canonical Rust import is
   `telorite`; Cargo aliases can retain existing `teloxide::` imports.

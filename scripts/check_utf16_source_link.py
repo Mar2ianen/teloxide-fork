@@ -218,8 +218,10 @@ def main() -> None:
     for clause in (
         "Ok(response @ TelegramResponse::Err { .. }) => {",
         "super::server_failure_policy::server_failure_code(",
-        "error_envelope_code(&text),",
+        "let envelope_code = error_envelope_code(&text);",
+        "envelope_code.as_ref().copied().unwrap_or(0),",
         "return Err(RequestError::Api(ApiError::ServerFailure(code)));",
+        "if let Err(source) = envelope_code {",
     ):
         if request.count(clause) != 1:
             fail(f"server-failure projection bridge must be reviewed: {clause!r}")

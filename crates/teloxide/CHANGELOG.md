@@ -267,6 +267,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   budget. Telegram emoji links apply the same trimmed input limit before
   ignoring fragments.
 
+- Storage V2 rejects provisional compare-and-swap versions outside the
+  originating transaction until commit is confirmed. Read-only observations
+  keep their existing behavior; re-observe after an uncertain commit.
+
 - Multipart uploads report local file-open failures as `RequestError::Io` before
   dispatch. I/O failures after streaming starts keep their transport behavior (#778).
 

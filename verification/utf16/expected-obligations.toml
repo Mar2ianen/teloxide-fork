@@ -502,3 +502,11 @@ items = ["crate::model_server_failure_code", "crate::server_failure_policy::serv
 label = "refines"
 spec = "server_failure_spec.authoritativeStatus"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_storage_version_admission"
+lean_model = "teloxide_utf16_verification.model_storage_version_admission"
+items = ["crate::model_storage_version_admission", "crate::version_admission_policy::admit_version"]
+label = "refines"
+spec = "storage_version_admission_spec.admits"
+axioms = ["Quot.sound", "propext"]

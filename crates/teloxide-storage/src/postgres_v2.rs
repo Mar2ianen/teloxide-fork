@@ -26,7 +26,7 @@ use sqlx::{
 
 use crate::v2::{
     deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
-    Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    Lease, LeaseStorage, Observed, ScopedKey, StorageError, TxVersions, Version, VersionedStorage,
 };
 
 /// PostgreSQL-backed V2 storage (KV + versioned CAS + leases).
@@ -500,6 +500,7 @@ pub struct PgTx {
 type NativePgTx = sqlx::Transaction<'static, sqlx::Postgres>;
 
 struct PgTxState {
+    versions: TxVersions,
     closing: AtomicBool,
     native: tokio::sync::Mutex<Option<NativePgTx>>,
 }
@@ -535,6 +536,7 @@ impl PostgresKvStorage {
         let native = self.pool.begin().await.map_err(backend_err)?;
         Ok(PgTx {
             state: Arc::new(PgTxState {
+                versions: TxVersions::default(),
                 closing: AtomicBool::new(false),
                 native: tokio::sync::Mutex::new(Some(native)),
             }),
@@ -566,8 +568,19 @@ impl crate::v2::Transaction for PgTx {
         let state = Arc::clone(&self.state);
         drop(self);
         Box::pin(async move {
-            let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
-            tx.commit().await.map_err(backend_err)
+            let mut tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
+            if state.versions.has_live_provisional_version() {
+                // In PostgreSQL, COMMIT of an already-aborted transaction
+                // replies with a successful ROLLBACK command tag. SQLx's
+                // transaction API does not expose that tag. A real statement
+                // detects this prior abort; it does not confirm the commit.
+                // Admission is closed, so no peer can run a statement before
+                // the native, cancellation-safe commit below.
+                sqlx::query("SELECT 1").execute(&mut *tx).await.map_err(backend_err)?;
+            }
+            tx.commit().await.map_err(backend_err)?;
+            state.versions.mark_committed();
+            Ok(())
         })
     }
 
@@ -613,6 +626,7 @@ impl KvStorage for PgTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
+            state.versions.note_write(&key);
             sqlx::query(
                 "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES ($1, $2, $3, \
                  1) ON CONFLICT (scope, key) DO UPDATE SET value = EXCLUDED.value, version = \
@@ -632,11 +646,13 @@ impl KvStorage for PgTx {
         let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
+        let key = key.clone();
         Box::pin(async move {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            sqlx::query(
+            let newly_registered = state.versions.note_write(&key);
+            let removed = sqlx::query(
                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
                  $1 AND key = $2 AND value IS NOT NULL",
             )
@@ -644,7 +660,11 @@ impl KvStorage for PgTx {
             .bind(raw_key)
             .execute(&mut **tx)
             .await
-            .map_err(backend_err)?;
+            .map_err(backend_err)?
+            .rows_affected();
+            if removed == 0 {
+                state.versions.clear_no_write(&key, newly_registered);
+            }
             Ok(())
         })
     }
@@ -680,14 +700,22 @@ impl VersionedStorage for PgTx {
                     match r.get::<Option<Vec<u8>>, _>(0) {
                         Some(value) => Observed::Present {
                             value,
-                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                            version: state.versions.issue(
+                                0,
+                                key_owned.clone(),
+                                version.max(0) as u64,
+                            ),
                         },
                         None => Observed::Absent {
-                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                            version: state.versions.issue(
+                                0,
+                                key_owned.clone(),
+                                version.max(0) as u64,
+                            ),
                         },
                     }
                 }
-                None => Observed::Absent { version: Version::new(0, key_owned, 0) },
+                None => Observed::Absent { version: state.versions.issue(0, key_owned, 0) },
             };
             Ok(observed)
         })
@@ -707,6 +735,7 @@ impl VersionedStorage for PgTx {
             // attempt and the read-back is the only way the read-back can
             // still show absence; each retry re-runs the insert.
             for _ in 0..3 {
+                let newly_registered = state.versions.note_write(&key);
                 let inserted = sqlx::query(
                     "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES ($1, $2, \
                      $3, 1) ON CONFLICT (scope, key) DO UPDATE SET value = EXCLUDED.value, \
@@ -722,6 +751,7 @@ impl VersionedStorage for PgTx {
                 if inserted.is_some() {
                     return Ok(InsertOutcome::Inserted);
                 }
+                state.versions.clear_no_write(&key, newly_registered);
                 let row = sqlx::query(
                     "SELECT value, version FROM teloxide_storage_v2 WHERE scope = $1 AND key = $2",
                 )
@@ -735,7 +765,7 @@ impl VersionedStorage for PgTx {
                         let version: i64 = r.get(1);
                         return Ok(InsertOutcome::Existing {
                             value: existing,
-                            version: Version::new(0, key.clone(), version.max(0) as u64),
+                            version: state.versions.issue(0, key.clone(), version.max(0) as u64),
                         });
                     }
                 }
@@ -758,8 +788,11 @@ impl VersionedStorage for PgTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            let expected_version =
-                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let expected_version = expected
+                .counter_for_tx(0, &key_owned, Some(&state.versions))
+                .and_then(|c| i64::try_from(c).ok());
+            let newly_registered =
+                expected_version.is_some() && state.versions.note_write(&key_owned);
             let updated_rows = match expected_version {
                 Some(expected_version) => sqlx::query(
                     "UPDATE teloxide_storage_v2 SET value = $1, version = version + 1 WHERE scope \
@@ -775,6 +808,9 @@ impl VersionedStorage for PgTx {
                 .rows_affected(),
                 None => 0,
             };
+            if updated_rows == 0 {
+                state.versions.clear_no_write(&key_owned, newly_registered);
+            }
             if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
@@ -788,7 +824,14 @@ impl VersionedStorage for PgTx {
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
                 r.get::<Option<Vec<u8>>, _>(0).map(|value| {
-                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                    (
+                        value,
+                        state.versions.issue(
+                            0,
+                            key_owned.clone(),
+                            r.get::<i64, _>(1).max(0) as u64,
+                        ),
+                    )
                 })
             });
             Ok(ConditionalOutcome::Changed { current })
@@ -808,8 +851,11 @@ impl VersionedStorage for PgTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            let expected_version =
-                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let expected_version = expected
+                .counter_for_tx(0, &key_owned, Some(&state.versions))
+                .and_then(|c| i64::try_from(c).ok());
+            let newly_registered =
+                expected_version.is_some() && state.versions.note_write(&key_owned);
             let updated_rows = match expected_version {
                 Some(expected_version) => sqlx::query(
                     "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE \
@@ -824,6 +870,9 @@ impl VersionedStorage for PgTx {
                 .rows_affected(),
                 None => 0,
             };
+            if updated_rows == 0 {
+                state.versions.clear_no_write(&key_owned, newly_registered);
+            }
             if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
@@ -837,7 +886,14 @@ impl VersionedStorage for PgTx {
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
                 r.get::<Option<Vec<u8>>, _>(0).map(|value| {
-                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                    (
+                        value,
+                        state.versions.issue(
+                            0,
+                            key_owned.clone(),
+                            r.get::<i64, _>(1).max(0) as u64,
+                        ),
+                    )
                 })
             });
             Ok(ConditionalOutcome::Changed { current })
@@ -919,6 +975,16 @@ impl LeaseStorage for PgTx {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn cas_rejects_aborted_transaction_versions() {
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        // Keep this test isolated from other native suites on the same DB.
+        let scope =
+            Scope::new(&format!("v2-tx-cas-{}-{}", std::process::id(), now_unix_ms())).unwrap();
+        crate::v2::transaction_version_contract(&*storage, &scope).await;
+    }
+
     use super::*;
     use crate::v2::Scope;
 
@@ -1054,6 +1120,54 @@ mod tests {
                 assert!(next.unwrap().fencing_token() > first.fencing_token());
             }
         }
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_aborted_native_transaction_never_publishes_provisional_version() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let unique = format!("v2-aborted-cas-{}-{}", std::process::id(), now_unix_ms());
+        let k = key(&unique, "draft");
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"draft".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = tx.observe(&k).await.unwrap() else {
+            panic!("expected draft");
+        };
+
+        // A regular type conversion error leaves PostgreSQL's native
+        // transaction aborted until rollback, even after the statement ends.
+        {
+            let mut guard = tx.state.lock_active().await.unwrap();
+            let native = guard.as_mut().unwrap();
+            let err = sqlx::query("SELECT CAST($1 AS INTEGER)")
+                .bind("not-an-integer")
+                .execute(&mut **native)
+                .await
+                .unwrap_err();
+            assert_eq!(err.as_database_error().unwrap().code().as_deref(), Some("22P02"));
+        }
+
+        let StorageError::Backend(err) = tx.commit().await.unwrap_err() else {
+            panic!("expected native aborted-transaction error");
+        };
+        let sqlx = err.downcast_ref::<sqlx::Error>().unwrap();
+        assert_eq!(sqlx.as_database_error().unwrap().code().as_deref(), Some("25P02"));
+        storage.put(k.clone(), b"winner".to_vec()).await.unwrap();
+        let Observed::Present { version: current, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected winner");
+        };
+        assert_eq!(version.counter(), current.counter());
+        assert!(matches!(
+            storage.replace_if_version(&k, version.clone(), b"wrong".to_vec()).await.unwrap(),
+            ConditionalOutcome::Changed { .. }
+        ));
+        assert!(matches!(
+            storage.remove_if_version(&k, version).await.unwrap(),
+            ConditionalOutcome::Changed { .. }
+        ));
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"winner".as_slice()));
     }
 
     #[tokio::test]

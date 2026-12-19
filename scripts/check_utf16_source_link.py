@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "version_admission_policy.rs": (
+        "../../../crates/teloxide-storage/src/version_admission_policy.rs",
+        "crates/teloxide-storage/src/version_admission_policy.rs",
+    ),
     "url_prefix_policy.rs": (
         "../../../crates/teloxide-url/src/url_prefix_policy.rs",
         "crates/teloxide-url/src/url_prefix_policy.rs",
@@ -224,6 +228,32 @@ def main() -> None:
         if request.count(clause) != 1:
             fail(f"server-failure projection bridge must be reviewed: {clause!r}")
     print("PASS: accepted error envelopes use the verified 5xx evidence priority")
+
+
+    # Anchor identity, provisional origin, and commit evidence at the adapter.
+    # This is not a proof of these effects: their lifecycle is checked in the
+    # InMem and SQLite native transaction tests.
+    versions = (root / "crates/teloxide-storage/src/v2.rs").read_text()
+    for clause in (
+        "let transaction = transaction.and_then(|tx| tx.marker_for(&key));",
+        "let instance_matches = d.instance == instance;",
+        "let key_matches = instance_matches && &d.key == key;",
+        "let issuer = d.transaction.as_ref();",
+        "Arc::ptr_eq(issuer, &tx.committed)",
+        "issuer.load(Ordering::Acquire)",
+        "admit_version(",
+        "Some(transaction) => expected.counter_for_tx(instance_id, key, Some(transaction)),",
+        "state.generation += 1;\n            snapshot.versions.mark_committed();",
+    ):
+        if versions.count(clause) != 1:
+            fail(f"storage version admission bridge must be reviewed: {clause!r}")
+    sqlite = (root / "crates/teloxide-storage/src/sqlite_v2.rs").read_text()
+    if sqlite.count(".counter_for_tx(0, &key_owned, Some(&state.versions))") != 2:
+        fail("SQLite CAS replace and remove must use the active transaction's version authority")
+    commit = "tx.commit().await.map_err(backend_err)?;\n            state.versions.mark_committed();"
+    if sqlite.count(commit) != 1:
+        fail("SQLite must publish transaction versions only after acknowledged commit")
+    print("PASS: InMem and SQLite CAS route identity, owner and commit facts through the verified policy")
 
 
 if __name__ == "__main__":

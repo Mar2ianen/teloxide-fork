@@ -961,4 +961,4 @@ spec_hash = "sha256:175a3da1411b0a2cb844abbfd5ead43d61413c6196bcdb0581af6ef34101
 hash = "sha256:fca02bf4450d2114ae24d4e371f5ef2329bf9ae75a61f2fa3a7023431408cd5d"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/ServerFailure.lean:14"
+proof = "lean/Proofs/ServerFailure.lean:15"

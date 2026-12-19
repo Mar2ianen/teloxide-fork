@@ -124,7 +124,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
   durations have no fixed 24-hour limit. Very large preview retry delays no
   longer cause overflow or an early retry, and refresh settings unused by
-  non-expiring backends are not evaluated.
+  non-expiring backends are not evaluated. Standalone scheduled requests
+  with an unrepresentable timeout now return the existing timeout error
+  without sending the request or consuming outbound quota.
 
 - Drafter terminal retries that cannot happen before the operation deadline
   now report the existing deadline error and finish cleanup, even when the

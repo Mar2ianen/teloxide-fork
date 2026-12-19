@@ -1964,4 +1964,47 @@ def model_drafter_timer_deadline
   let i ← drafter_timer_deadline_policy.enclosed_deadline admitted enclosing
   ok (admitted, i)
 
+/-- [teloxide_utf16_verification::url_prefix_policy::leading_scheme_colon]:
+    Source: 'src/url_prefix_policy.rs', lines 2:0-4:1 -/
+def url_prefix_policy.leading_scheme_colon
+  (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
+  if 0#usize < colon
+  then ok (colon < first_delimiter)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_url_leading_scheme_colon]:
+    Source: 'src/lib.rs', lines 1076:0-1078:1
+    Visibility: public -/
+def model_url_leading_scheme_colon
+  (colon : Std.Usize) (first_delimiter : Std.Usize) : Result Bool := do
+  url_prefix_policy.leading_scheme_colon colon first_delimiter
+
+/-- [teloxide_utf16_verification::server_failure_policy::server_failure_code]:
+    Source: 'src/server_failure_policy.rs', lines 4:0-12:1 -/
+def server_failure_policy.server_failure_code
+  (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
+  if 500#u16 <= http
+  then
+    if http <= 599#u16
+    then ok http
+    else
+      if 500#u16 <= envelope
+      then if envelope <= 599#u16
+           then ok envelope
+           else ok 0#u16
+      else ok 0#u16
+  else
+    if 500#u16 <= envelope
+    then if envelope <= 599#u16
+         then ok envelope
+         else ok 0#u16
+    else ok 0#u16
+
+/-- [teloxide_utf16_verification::model_server_failure_code]:
+    Source: 'src/lib.rs', lines 1099:0-1101:1
+    Visibility: public -/
+def model_server_failure_code
+  (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
+  server_failure_policy.server_failure_code http envelope
+
 end teloxide_utf16_verification

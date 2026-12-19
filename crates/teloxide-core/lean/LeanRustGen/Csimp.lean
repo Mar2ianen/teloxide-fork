@@ -30,9 +30,11 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_s
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.server_failure_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.url_prefix_spec
 open Aeneas Aeneas.Std Result
 
 /-- `get_or_default_spec.freshPolicy` runs the Rust function `crate::model_fresh_policy_u64`: `teloxide_utf16_verification.model_fresh_policy_u64.proof.refines` proves that it computes the spec. -/
@@ -316,3 +318,15 @@ def teloxide_utf16_verification.model_outbox_heartbeat.impl : type_of% @outbox_h
 def teloxide_utf16_verification.model_drafter_timer_deadline.impl : type_of% @drafter_timer_deadline_spec.choose := @drafter_timer_deadline_spec.choose
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_timer_deadline.csimp : @drafter_timer_deadline_spec.choose = @teloxide_utf16_verification.model_drafter_timer_deadline.impl := rfl
+
+/-- `url_prefix_spec.admits` runs the Rust function `crate::model_url_leading_scheme_colon`: `teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_url_leading_scheme_colon(_,_)"]
+def teloxide_utf16_verification.model_url_leading_scheme_colon.impl : type_of% @url_prefix_spec.admits := @url_prefix_spec.admits
+
+@[csimp] theorem teloxide_utf16_verification.model_url_leading_scheme_colon.csimp : @url_prefix_spec.admits = @teloxide_utf16_verification.model_url_leading_scheme_colon.impl := rfl
+
+/-- `server_failure_spec.authoritativeStatus` runs the Rust function `crate::model_server_failure_code`: `teloxide_utf16_verification.model_server_failure_code.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_server_failure_code(_,_)"]
+def teloxide_utf16_verification.model_server_failure_code.impl : type_of% @server_failure_spec.authoritativeStatus := @server_failure_spec.authoritativeStatus
+
+@[csimp] theorem teloxide_utf16_verification.model_server_failure_code.csimp : @server_failure_spec.authoritativeStatus = @teloxide_utf16_verification.model_server_failure_code.impl := rfl

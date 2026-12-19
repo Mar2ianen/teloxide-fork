@@ -926,3 +926,39 @@ hash = "sha256:958f9540cdc0d39ab20b1b2410167b95456d5206098c504e364d8ae759aa937b"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterTimerDeadline.lean:9"
+
+[[model]]
+rust = "crate::model_url_leading_scheme_colon"
+lean = "teloxide_utf16_verification.model_url_leading_scheme_colon"
+items = [
+  { rust = "crate::model_url_leading_scheme_colon", hash = "sha256:29d6c2f2ba86e17ffe162801e03077f30b225cf0f129da3698a1c42a167640d1" },
+  { rust = "crate::url_prefix_policy::leading_scheme_colon", hash = "sha256:57ef8a9bf4e8be90872b9c860852c704d4794c381841cf1d1b2f7304806e9ce6" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "url_prefix_spec.admits"
+spec_block = "crate::url_prefix_spec"
+spec_hash = "sha256:3fa917d98348cadb00f96ed9de52af3afc87ade9829e25d1f5626012b800c790"
+hash = "sha256:e0db1a87c1910ad5e21fa4f2e0e437f21c3fad0539c1c32469c717d126207186"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/UrlPrefix.lean:10"
+
+[[model]]
+rust = "crate::model_server_failure_code"
+lean = "teloxide_utf16_verification.model_server_failure_code"
+items = [
+  { rust = "crate::model_server_failure_code", hash = "sha256:6545e9776a710c1373c6aec826b6b6043a0501b37d9e2d8ba86faa35a02aa450" },
+  { rust = "crate::server_failure_policy::server_failure_code", hash = "sha256:6c7279e5316103a63404de045d118ba7298716e9bb62e574697b1e8bfee92764" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "server_failure_spec.authoritativeStatus"
+spec_block = "crate::server_failure_spec"
+spec_hash = "sha256:175a3da1411b0a2cb844abbfd5ead43d61413c6196bcdb0581af6ef341015536"
+hash = "sha256:fca02bf4450d2114ae24d4e371f5ef2329bf9ae75a61f2fa3a7023431408cd5d"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/ServerFailure.lean:14"

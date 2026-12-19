@@ -737,3 +737,11 @@ axioms = ["Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_server_failure_code.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

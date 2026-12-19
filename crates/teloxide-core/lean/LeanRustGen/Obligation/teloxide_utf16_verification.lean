@@ -30,13 +30,15 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_s
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.server_failure_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.url_prefix_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec multipart_occurrence_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec outbox_heartbeat_spec drafter_timer_deadline_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec multipart_occurrence_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec outbox_heartbeat_spec drafter_timer_deadline_spec url_prefix_spec server_failure_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -237,3 +239,11 @@ def teloxide_utf16_verification.model_outbox_heartbeat.obligation.refines : Prop
 /-- `refines` of `crate::model_drafter_timer_deadline`. -/
 def teloxide_utf16_verification.model_drafter_timer_deadline.obligation.refines : Prop :=
   ∀ candidate rounding_fits enclosing, teloxide_utf16_verification.model_drafter_timer_deadline candidate rounding_fits enclosing = ok (_root_.drafter_timer_deadline_spec.choose candidate rounding_fits enclosing)
+
+/-- `refines` of `crate::model_url_leading_scheme_colon`. -/
+def teloxide_utf16_verification.model_url_leading_scheme_colon.obligation.refines : Prop :=
+  ∀ colon first_delimiter, teloxide_utf16_verification.model_url_leading_scheme_colon colon first_delimiter = ok (_root_.url_prefix_spec.admits colon first_delimiter)
+
+/-- `refines` of `crate::model_server_failure_code`. -/
+def teloxide_utf16_verification.model_server_failure_code.obligation.refines : Prop :=
+  ∀ http envelope, teloxide_utf16_verification.model_server_failure_code http envelope = ok (_root_.server_failure_spec.authoritativeStatus http envelope)

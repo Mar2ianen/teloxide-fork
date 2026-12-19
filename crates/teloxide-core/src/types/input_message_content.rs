@@ -656,28 +656,29 @@ impl InputMessageContent {
 
 impl InputFileLike for InputMessageContent {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::Rich(value) => value.copy_into(only_attachments, into),
-            Self::Text(_)
-            | Self::Location(_)
-            | Self::Venue(_)
-            | Self::Contact(_)
-            | Self::Invoice(_)
-            | Self::Widget(_)
-            | Self::SharedWidget(_) => {}
-        }
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
         match self {
-            Self::Rich(value) => value.move_into(only_attachments, into),
+            Self::Rich(value) => value.visit_file_refs(visit),
             Self::Text(_)
             | Self::Location(_)
             | Self::Venue(_)
             | Self::Contact(_)
             | Self::Invoice(_)
             | Self::Widget(_)
-            | Self::SharedWidget(_) => {}
+            | Self::SharedWidget(_) => true,
+        }
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        if let Self::Rich(value) = self {
+            value.visit_files_mut(visit);
         }
     }
 }

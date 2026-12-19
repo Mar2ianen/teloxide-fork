@@ -9,6 +9,7 @@ on:
       - 'crates/**'
       - '.github/workflows/release-package-preflight.yml'
       - 'docs/releases/**'
+      - 'RELEASE_PROCEDURE.md'
   workflow_dispatch:
 
 permissions:
@@ -29,17 +30,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -q '^version = "0.21.0-rc.2"$' crates/teloxide/Cargo.toml
-          grep -q '^version = "0.17.0-rc.3"$' crates/teloxide-core/Cargo.toml
-          grep -q '^version = "0.11.2-rc.1"$' crates/teloxide-macros/Cargo.toml
-          grep -q '^version = "0.1.0"$' crates/teloxide-storage/Cargo.toml
-          cargo metadata --locked --no-deps --format-version=1 > /dev/null
-          cargo package --list --locked -p telorite-core > /tmp/core-package-files.txt
-          cargo package --list --locked -p telorite-macros > /tmp/macros-package-files.txt
-          cargo package --list --locked -p telorite-storage > /tmp/storage-package-files.txt
-          cargo package --list --locked -p telorite > /tmp/teloxide-package-files.txt
-          test -s /tmp/core-package-files.txt
-          test -s /tmp/macros-package-files.txt
-          test -s /tmp/teloxide-package-files.txt
-          test -s /tmp/storage-package-files.txt
-          echo "Validated package file lists for all four crates; no package was published"
+          package_lists="$(mktemp -d)"
+          trap 'rm -rf -- "$package_lists"' EXIT
+          cargo metadata --locked --no-deps --format-version=1 > "$package_lists/metadata.json"
+          python3 - "$package_lists/metadata.json" <<'PYTHON'
+          import json
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          expected = set("""telorite telorite-auth telorite-core telorite-macros
+              telorite-moderation telorite-renderer telorite-statistics
+              telorite-storage telorite-url""".split())
+          meta = json.loads(Path(sys.argv[1]).read_text())
+          packages = {p["name"]: p for p in meta["packages"] if p["id"] in meta["workspace_members"]}
+          if set(packages) != expected or any(p["publish"] == [] for p in packages.values()):
+              sys.exit(f"Review workspace publication scope: {sorted(packages)}")
+          lock = tomllib.loads(Path("Cargo.lock").read_text())
+          locked = {(p["name"], p["version"]) for p in lock["package"] if "source" not in p}
+          for name, package in sorted(packages.items()):
+              version = package["version"]
+              if (name, version) not in locked:
+                  sys.exit(f"{name} {version} missing as a workspace package from Cargo.lock")
+              print(f"Workspace package: {name} {version}")
+          PYTHON
+          for package in telorite-url telorite-core telorite-macros telorite-storage \
+                         telorite-renderer telorite-moderation telorite-statistics \
+                         telorite-auth telorite; do
+            cargo package --list --locked -p "$package" > "$package_lists/$package.txt"
+            test -s "$package_lists/$package.txt"
+          done
+          echo "Validated nine package file lists; no archive was built or uploaded"

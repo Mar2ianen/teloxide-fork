@@ -37,7 +37,7 @@ pub enum RequestError {
     /// If you've received this error, please, [open an issue] with the
     /// description of the error.
     ///
-    /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
+    /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
     InvalidJson {
         /// The parser error is available for explicit diagnostics. It is not
         /// exposed through the standard error source chain because serde's
@@ -815,7 +815,13 @@ impl_api_error! {
         /// 1. [`SendMessage`]
         ///
         /// [`SendMessage`]: crate::payloads::SendMessage
-        CantInitiateConversation = "Unauthorized: bot can't initiate conversation with a user",
+        CantInitiateConversation = "Unauthorized: bot can't initiate conversation with a user" with |text: &str| {
+            matches!(
+                text,
+                "Unauthorized: bot can't initiate conversation with a user"
+                    | "Forbidden: bot can't initiate conversation with a user"
+            )
+        },
 
         /// Occurs when you tries to send message to bot.
         ///
@@ -881,7 +887,7 @@ impl_api_error! {
         /// If you've received this error, please [open an issue] with the
         /// description of the error.
         ///
-        /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
+        /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
         Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned())
     }
 }

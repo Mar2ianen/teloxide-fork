@@ -11,9 +11,10 @@ import subprocess
 import tomllib
 
 UPSTREAM_REV = "fc4a1592fc9c610ea04c40b36f6e84b78d98ee50"  # upstream v0.17.0
+REGRESSION_FIXTURE = "upstream-message-entity-v0.17.0.jsonl"
 ADAPTER = """
 use std::io::{self, BufRead, Write};
-use reference_core::types::{ChatId, MessageEntity};
+use reference_core::types::{ChatId, MessageEntity, MessageEntityRef};
 use serde_json::{json, Value};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,7 +24,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let input: Value = serde_json::from_str(&line?)?;
         let chat: ChatId = serde_json::from_value(input["chat"].clone())?;
         let entities: Vec<MessageEntity> = serde_json::from_value(input["entities"].clone())?;
-        let projected = json!({"chat": chat, "text": input["text"], "entities": entities});
+        let mut projected = json!({"chat": chat, "text": input["text"], "entities": entities});
+        if let Some(fixture_id) = input.get("fixture_id") {
+            let text = input["text"].as_str().ok_or("regression fixture text must be a string")?;
+            let spans = MessageEntityRef::parse(text, &entities);
+            let projected_spans = spans.iter().map(|span| span.text()).collect::<Vec<_>>();
+            projected["fixture_id"] = fixture_id.clone();
+            projected["spans"] = json!(projected_spans);
+        }
         writeln!(output, "{projected}")?;
     }
     output.flush()?;
@@ -71,6 +79,48 @@ def compare(fixture, left, right, count):
             raise ValueError(f"expected {count} cases, found {checked}")
 
 
+def regression_cases(raw):
+    cases = []
+    ids = set()
+    for line, record in enumerate(map(json.loads, raw.splitlines()), 1):
+        case_id = record["id"]
+        wire = record["wire"]
+        expected = record["expected_spans"]
+        if (not isinstance(case_id, str) or not case_id or case_id in ids
+                or not isinstance(record["upstream_test"], str) or not record["upstream_test"]
+                or not isinstance(expected, list)
+                or not all(isinstance(span, str) for span in expected)
+                or set(wire) != {"chat", "text", "entities"}
+                or not isinstance(wire["chat"], int)
+                or not isinstance(wire["text"], str)
+                or not isinstance(wire["entities"], list)
+                or len(expected) != len(wire["entities"])):
+            raise ValueError(f"invalid or duplicate upstream regression fixture at line {line}")
+        ids.add(case_id)
+        cases.append(({"fixture_id": case_id, **wire}, expected))
+    if not cases:
+        raise ValueError("the upstream regression fixture must not be empty")
+    return cases
+
+
+def compare_regressions(cases, candidate, upstream):
+    with open(candidate) as left, open(upstream) as right:
+        for index, (case, candidate_line, upstream_line) in enumerate(
+            itertools.zip_longest(cases, left, right), 1
+        ):
+            if None in (case, candidate_line, upstream_line):
+                raise ValueError(f"upstream regression line count differs at case {index}")
+            (wire, expected_spans) = case
+            expected = {**wire, "spans": expected_spans}
+            observed = json.loads(candidate_line)
+            reference = json.loads(upstream_line)
+            if observed != expected or reference != expected:
+                raise ValueError(json.dumps({
+                    "fixture": wire["fixture_id"], "expected": expected,
+                    "candidate": observed, "upstream": reference,
+                }, ensure_ascii=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path)
@@ -107,7 +157,20 @@ def main():
         for tree in [root, upstream]:
             if git(tree, "status", "--porcelain", "--untracked-files=no"):
                 parser.error(f"commit or clean tracked changes before running: {tree}")
-    manifest = {"candidate": candidate_rev, "cases": args.cases, "seeds": seeds}
+    checked_in = (root / "scripts/reference-campaign" / REGRESSION_FIXTURE).read_bytes()
+    regressions = regression_cases(checked_in)
+    regression_input = out / "wire-regressions.input.jsonl"
+    (out / REGRESSION_FIXTURE).write_bytes(checked_in)
+    with regression_input.open("w", encoding="utf-8") as handle:
+        for wire, _ in regressions:
+            print(json.dumps(wire), file=handle)
+    manifest = {
+        "candidate": candidate_rev, "cases": args.cases, "seeds": seeds,
+        "regressions": {
+            "fixture": REGRESSION_FIXTURE, "cases": len(regressions),
+            "sha256": hashlib.sha256(checked_in).hexdigest(),
+        },
+    }
     for seed in seeds:
         with (out / f"{seed}.jsonl").open("w") as handle:
             for row in corpus(seed, args.cases):
@@ -166,6 +229,20 @@ def main():
         if args.prefetch:
             run(f"fetch-{name}", [*cargo, "fetch", "--locked", *manifest_args])
         run(f"build-{name}", [*cargo, "build", "--locked", "--offline", *manifest_args])
+
+    for name in ("candidate", "upstream"):
+        with regression_input.open("rb") as src, (out / f"wire-regressions.{name}.jsonl").open("wb") as dst:
+            binary = out / f"target/debug/reference-wire-{name}"
+            run(f"wire-regressions-{name}", [binary], stdin=src, stdout=dst)
+    try:
+        compare_regressions(
+            regressions, out / "wire-regressions.candidate.jsonl", out / "wire-regressions.upstream.jsonl",
+        )
+    except ValueError as error:
+        (out / "wire-regressions-compare.log").write_text(str(error) + "\n", encoding="utf-8")
+        record("wire-regressions-compare", "FAIL")
+        raise SystemExit(f"see {out / 'wire-regressions-compare.log'}") from error
+    record("wire-regressions-compare", f"PASS:{len(regressions)}")
 
     harness = root / "fuzz/entity-proptest/Cargo.toml"
     if args.prefetch:

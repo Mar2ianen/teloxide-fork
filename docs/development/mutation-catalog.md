@@ -43,7 +43,7 @@ CI gate and defines no aggregate mutation-score target.
   `{"chat_id": 9, "from_chat_id": 7, ...}` vs expected
   `{"chat_id": 7, "from_chat_id": 9, ...}`.
 - **Reproduce**:
-  `cargo test -p teloxide-core --features cache_me,erased --test adaptor_forwarding_equivalence`
+  `cargo test -p telorite-core --features cache_me,erased --test adaptor_forwarding_equivalence`
 
 ## MUT-002: schema gate skips required-vs-optional check
 
@@ -68,7 +68,7 @@ CI gate and defines no aggregate mutation-score target.
   and it is the only failure in the `ron_check` module (1 failed /
   6 passed under mutation; 7/7 green after revert).
 - **Reproduce**:
-  `cargo test -p teloxide-core --features cache_me --lib ron_check`
+  `cargo test -p telorite-core --features cache_me --lib ron_check`
 
 ## Backlog classes (not run yet)
 

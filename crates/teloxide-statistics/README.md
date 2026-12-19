@@ -1,6 +1,6 @@
-# teloxide-statistics
+# telorite-statistics
 
-> **Experimental in the Teloxide 0.21 line.** This crate is available for
+> **Experimental in the Telorite 0.21 line.** This crate is available for
 > evaluation, not covered by a production-stability guarantee. Pin a reviewed
 > revision when integrating it and review changes before upgrading.
 
@@ -9,9 +9,9 @@ sentiment, engagement, retention and reputation are computed in memory; SQL,
 Telegram requests and message delivery stay in the application.
 
 The opt-in `storage` feature adds backend-neutral persistence over
-`teloxide-storage` V2 contracts (scoped keys, CAS) without imposing a schema.
+`telorite-storage` V2 contracts (scoped keys, CAS) without imposing a schema.
 
-[Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/teloxide-statistics/actions/workflows/ci.yml) · [Releases](https://github.com/Telorite/teloxide-statistics/releases) · [MIT](LICENSE)
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/telorite/actions/workflows/ci.yml) · [Releases](https://github.com/Telorite/telorite/releases) · [MIT](LICENSE)
 
 ## Features
 
@@ -22,14 +22,16 @@ The opt-in `storage` feature adds backend-neutral persistence over
 | `engagement` | Engagement/answered rates, ChatKeeper-style user segments, retention cohort tables |
 | `render` | `t.me/c` message links, `tg://user` mention links, truncation, display names |
 | `reputation` | Versioned linear reputation heads over small stable feature vectors |
-| `storage` | Stateful ingestion with dedup, author-activity projections, cumulative returns, reaction aggregates/snapshots over teloxide-storage (implies `engagement`) |
+| `storage` | Stateful ingestion with dedup, author-activity projections, cumulative returns, reaction aggregates/snapshots over telorite-storage (implies `engagement`) |
 
 ## Getting started
 
-The default feature is `render`. To enable all four modules from the reviewed Git revision:
+The default feature is `render`. Enable the four computation modules from
+a reviewed monorepo revision as shown below. The explicit dependency alias
+preserves the `teloxide_statistics::` import.
 
 ```toml
-teloxide-statistics = { git = "https://github.com/Telorite/teloxide-statistics", rev = "7e2a5859849044121b9e693bc1ed36e7440db139", features = ["sentiment", "engagement", "reputation"] }
+teloxide_statistics = { package = "telorite-statistics", git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84", features = ["sentiment", "engagement", "reputation"] }
 ```
 
 Reaction sentiment tables are inspired by ChatKeeper's public

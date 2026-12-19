@@ -2,7 +2,8 @@
 
 This fork releases the reviewed workspace from `next` into `master`. Published
 crate versions and immutable tags are the release authority. Do not publish
-from a feature branch or directly from an untagged worktree.
+from a feature branch or directly from an untagged worktree. The older tag
+examples below are historical, not authorization or the current tag plan.
 
 ## Release preparation
 
@@ -102,31 +103,47 @@ Publish the GitHub prerelease from that tag. Crates.io publication is separate:
 verify publisher rights and dependency availability first; otherwise distribute
 the candidate from the immutable Git tag and document its exact revision.
 
-## Teloxide builds pinned to the dptree fork
+## Telorite source release candidates
 
-A GitHub source distribution can pin
-[dptree 0.6.0](https://github.com/Telorite/dptree/releases/tag/v0.6.0)
-by the full commit ID of its stable tag, `62de4ec39a14eb919355474d2f5ff0550579ceb1`. The fork is Git-only (`publish = false`) and
-there is no matching registry package. A versionless Git dependency
-blocks creation of a registry-publishable Teloxide crate; a successful
-`cargo package --list` is only a file-list check. Do not add a dummy
-registry version: Cargo would substitute another dependency source.
-Before a crates.io release, choose a distinct available package name for
-the fork and publish the verified dependency under that name. Keep the
-Rust import name with Cargo's `package = "…"` rename, then re-run package
-verification and downstream checks on that exact registry source.
+A source RC distributes the reviewed repository at immutable tags. A source
+RC does not publish any main-workspace crate or imply that Cargo can resolve
+unpublished sibling versions from crates.io. The facade uses the already
+published `telorite-dptree` `=0.6.0` registry package as `dptree`; do not
+substitute the old Git-only fork or the upstream crate identity.
 
-## Publishing
+Before promoting the source RC, resolve the PRs targeting `next` and the
+release bug issues under the agreed scope. Performance- or RSS-only items
+are not in this gate. Record exact package versions, tagged packages, the
+prior release revision, and the reviewed `next`/resulting `master` commits.
+Version strings, a successful package-list preflight, or a platform bootstrap
+run are not permission to promote, tag, or publish. Keep package preflight,
+native CI, Formal, semantic references, and the exact `master` Tier 2 result
+as distinct evidence; retest changed content when reconciling divergent refs.
 
-Publish only from the tagged release commit, in dependency order. The
-`cargo publish --dry-run` checks validate packages without uploading them.
-Once the release tags are in place, publish `teloxide-core`, then
-`teloxide-macros`, then `teloxide-storage`, waiting for each dependency to
-become available on crates.io.
-Then dry-run and publish `teloxide`. Its manifest must contain versioned
-dependencies for the candidate core, macros and storage packages.
+Run the package-list preflight for all nine workspace packages. It checks
+package scope and lock versions, not the contents of a built archive or
+registry dependency availability. Rehearse normalized archives and representative
+downstream default, no-default, and supported optional feature combinations
+using the isolated source described in the
+[Telorite package transition](docs/releases/telorite-packaging.md). Optional
+features such as macros, storage dialogue/backends, and native versus WASM
+require separate evidence. A temporarily vendored sibling is not published
+and a rehearsal does not clear a registry publication gate.
 
-Publish the GitHub release as a prerelease with the changelog entry for each
-package in that release and links to matching crates.io versions when
-published. Keep the previous stable release available for rollback; enabling
-`Bot::outbound` in an application remains an explicit rollout decision.
+## Separately authorized registry publication
+
+Confirm package-name ownership, the approved immutable source and version for
+each package, and actual registry availability of every relevant dependency.
+Run each registry dry-run only after its sibling dependencies resolve from
+the registry. See the [package transition](docs/releases/telorite-packaging.md)
+for dependency order. Do not publish crates merely to unblock a source RC
+or overwrite versions or tags.
+
+## Rollback
+
+Record the previous known-good immutable revision, dependency lock and required
+runtime settings before rollout. Revert consumers to that revision and lock
+rather than moving RC tags. Do not imply that storage schemas or persisted
+data are downgrade-compatible: retain a tested backup/restore point before any
+migration and handle rollback of data separately from the binary. Adoption of
+`Bot::outbound` remains an explicit application rollout decision.

@@ -124,11 +124,11 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
         InputRichBlockBlockQuotation, InputRichBlockButtons, InputRichBlockCollage,
         InputRichBlockDetails, InputRichBlockDivider, InputRichBlockDocument,
         InputRichBlockExpandableBlockQuotation, InputRichBlockFooter, InputRichBlockList,
-        InputRichBlockListItem, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
-        InputRichBlockPhoto, InputRichBlockPreformatted, InputRichBlockPullQuotation,
-        InputRichBlockSectionHeading, InputRichBlockSlideshow, InputRichBlockTable,
-        InputRichBlockVideo, InputRichBlockVoiceNote, RichBlockCaption, RichBlockTableCell,
-        RichMessageButton, RichText,
+        InputRichBlockListItem, InputRichBlockMap, InputRichBlockMathematicalExpression,
+        InputRichBlockParagraph, InputRichBlockPhoto, InputRichBlockPreformatted,
+        InputRichBlockPullQuotation, InputRichBlockSectionHeading, InputRichBlockSlideshow,
+        InputRichBlockTable, InputRichBlockVideo, InputRichBlockVoiceNote, Location,
+        RichBlockCaption, RichBlockTableCell, RichMessageButton, RichText,
     };
 
     // Only known text leaves enter this replay. Their typed fields may
@@ -282,6 +282,13 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
             buttons: Vec<BufferedButton>,
             align: Option<String>,
         },
+        Map {
+            location: Location,
+            zoom: Option<u8>,
+            width: Option<u32>,
+            height: Option<u32>,
+            caption: Option<Caption>,
+        },
         Animation {
             animation: WireInputMediaAnimation,
             caption: Option<Caption>,
@@ -403,6 +410,15 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
             Block::Document { document, caption } => {
                 InputRichBlock::Document(InputRichBlockDocument {
                     document: document.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Map { location, zoom, width, height, caption } => {
+                InputRichBlock::Map(InputRichBlockMap {
+                    location,
+                    zoom,
+                    width,
+                    height,
                     caption: caption.map(Into::into),
                 })
             }

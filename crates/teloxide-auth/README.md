@@ -1,6 +1,6 @@
-# teloxide-auth
+# telorite-auth
 
-Authentication and OAuth primitives for teloxide applications.
+Authentication and OAuth primitives for Telorite applications.
 
 - **Identity providers** produce an `AuthenticatedIdentity` from
   provider-specific proof: Telegram Login widget (legacy), Telegram Mini App
@@ -16,7 +16,7 @@ Authentication and OAuth primitives for teloxide applications.
   S256, refresh-token rotation with family reuse detection, RFC 7009
   revocation, resource-bound access tokens (RFC 8707), discovery and
   protected-resource metadata (RFC 8414/9728) — all persisted over
-  `teloxide-storage` V2 contracts with atomic single-use semantics.
+  `telorite-storage` V2 contracts with atomic single-use semantics.
 - Downstream credentials follow the broker pattern: client tokens are
   never passed through; consumers exchange a validated principal for their
   own per-principal credentials.
@@ -47,7 +47,7 @@ must observe the same storage namespace and atomic CAS semantics.
 On `wasm32-unknown-unknown`, the core builds with the `storage` feature
 without Tokio or native drivers. Applications choose an entropy backend:
 enable `wasm-js` for Web Crypto or configure their own `getrandom` backend.
-The [plain-WASM control](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio#reproduce)
+The [plain-WASM control](https://github.com/Telorite/telorite/tree/next/experiments/cloudflare-tokio#reproduce)
 runs scope checks, an OAuth access-token lookup and Storage V2 byte/CAS
 operations in Node. The control selects `wasm-js` but does not call Web
 Crypto or exercise a complete OAuth flow, persistent
